@@ -17,6 +17,31 @@ const QuotationsView = {
     Store.save();
   },
 
+  // Reverse-calculates Net Markup & Inclusive GST from (Selling Price - Net Cost)
+  splitLinePricing(netUnitCost, sellUnitPrice, gstRate = 18) {
+    const net = Math.max(0, Number(netUnitCost || 0));
+    const sell = Math.max(0, Number(sellUnitPrice || 0));
+    const spread = +(sell - net).toFixed(2);
+    if (spread <= 0) {
+      return { net, sell, netMarkup: spread, gst: 0, markupPercent: 0 };
+    }
+    const divisor = 1 + Number(gstRate || 0) / 100;
+    const netMarkup = +(spread / divisor).toFixed(2);
+    const gst = +(spread - netMarkup).toFixed(2);
+    const markupPercent = net > 0 ? +((netMarkup / net) * 100).toFixed(2) : 0;
+    return { net, sell, netMarkup, gst, markupPercent };
+  },
+
+  // Forward-calculates Selling Price from Net Cost + Markup % + GST on Markup
+  sellFromMarkupPercent(netUnitCost, markupPercent, gstRate = 18) {
+    const net = Math.max(0, Number(netUnitCost || 0));
+    const pct = Math.max(0, Number(markupPercent || 0));
+    const netMarkup = +(net * (pct / 100)).toFixed(2);
+    const gst = +(netMarkup * (Number(gstRate || 0) / 100)).toFixed(2);
+    const sell = +(net + netMarkup + gst).toFixed(2);
+    return { net, sell, netMarkup, gst, markupPercent: pct };
+  },
+
   injectPrintStyles() {
     if (document.getElementById('eetPrintIsolationStyles')) return;
     const style = document.createElement('style');
@@ -84,24 +109,32 @@ const QuotationsView = {
 
     if (srv.hotelPrices && srv.hotelPrices[0]) {
       const h = srv.hotelPrices[0];
+      const net = Number(h.netRate || 4000);
+      const sell = Number(h.sellRate ?? this.sellFromMarkupPercent(net, h.markupPercent ?? 15, 18).sell);
+      const split = this.splitLinePricing(net, sell, 18);
       defaultItems.push({
         type: 'Hotel',
         title: `${h.hotelName} (${h.roomType} • ${h.meal})`,
         qty: trip.nights || 3,
         unitLabel: 'Nights',
-        netCost: Number(h.netRate || 4000),
-        markupPercent: Number(h.markupPercent ?? 15)
+        netCost: net,
+        sellPrice: sell,
+        markupPercent: split.markupPercent
       });
     }
     if (srv.transport && srv.transport[0]) {
       const t = srv.transport[0];
+      const net = Number(t.rate || 6500);
+      const sell = Number(t.sellRate ?? this.sellFromMarkupPercent(net, t.markupPercent ?? 15, 18).sell);
+      const split = this.splitLinePricing(net, sell, 18);
       defaultItems.push({
         type: 'Transport',
         title: `${t.from} → ${t.to} (${t.cab})`,
         qty: 1,
         unitLabel: 'Vehicle',
-        netCost: Number(t.rate || 6500),
-        markupPercent: Number(t.markupPercent ?? 15)
+        netCost: net,
+        sellPrice: sell,
+        markupPercent: split.markupPercent
       });
     }
 
@@ -115,7 +148,7 @@ const QuotationsView = {
       title: `${trip.destination} ${trip.nights}N/${(trip.nights || 0) + 1}D Custom Itinerary`,
       currency: 'INR',
       fxRate: 1,
-      gstPercent: 18, // GST applied on Markup/Service Margin
+      gstPercent: 18, // Inclusive GST % inside the (Selling Price - Net Cost) spread
       tcsPercent: 0,
       inclusions: defaultInc,
       exclusions: defaultExc,
@@ -135,22 +168,28 @@ const QuotationsView = {
 
   calculateTotals(trip) {
     const d = this.draft;
+    const gstRate = Number(d.gstPercent || 0);
     let netTotalINR = 0;
     let markupINR = 0;
+    let gstINR = 0;
+    let sellInclusiveTotalINR = 0;
 
     d.items.forEach(it => {
-      const lineNet = Number(it.netCost || 0) * Number(it.qty || 1);
-      const lineMarkupPct = Number(it.markupPercent ?? 15);
-      netTotalINR += lineNet;
-      markupINR += lineNet * (lineMarkupPct / 100);
+      const qty = Math.max(1, Number(it.qty || 1));
+      const netUnit = Math.max(0, Number(it.netCost || 0));
+      const sellUnit = Math.max(0, Number(it.sellPrice ?? netUnit));
+      const split = this.splitLinePricing(netUnit, sellUnit, gstRate);
+
+      netTotalINR += +(netUnit * qty).toFixed(2);
+      markupINR += +(split.netMarkup * qty).toFixed(2);
+      gstINR += +(split.gst * qty).toFixed(2);
+      sellInclusiveTotalINR += +(sellUnit * qty).toFixed(2);
     });
 
-    const sellBeforeTaxINR = netTotalINR + markupINR;
-    // GST applies ONLY on the Markup (Service Fee / Margin)
-    const gstINR = markupINR * (Number(d.gstPercent || 0) / 100);
-    // TCS applies on total package value when applicable
-    const tcsINR = (sellBeforeTaxINR + gstINR) * (Number(d.tcsPercent || 0) / 100);
-    const grandTotalINR = sellBeforeTaxINR + gstINR + tcsINR;
+    // Exact sum check so there is never a 1-paisa rounding drift
+    sellInclusiveTotalINR = +(netTotalINR + markupINR + gstINR).toFixed(2);
+    const tcsINR = +(sellInclusiveTotalINR * (Number(d.tcsPercent || 0) / 100)).toFixed(2);
+    const grandTotalINR = +(sellInclusiveTotalINR + tcsINR).toFixed(2);
 
     const adults = Math.max(1, Number(trip.adults || 2));
     const children = Math.max(0, Number(trip.children || 0));
@@ -158,7 +197,7 @@ const QuotationsView = {
     const perAdultINR = grandTotalINR / effectivePax;
     const perChildINR = perAdultINR * 0.5;
 
-    return { netTotalINR, markupINR, sellBeforeTaxINR, gstINR, tcsINR, grandTotalINR, perAdultINR, perChildINR };
+    return { netTotalINR, markupINR, gstINR, sellInclusiveTotalINR, tcsINR, grandTotalINR, perAdultINR, perChildINR };
   },
 
   render() {
@@ -173,6 +212,7 @@ const QuotationsView = {
     const restricted = this.isSalesPersonRestricted();
     const tripFollowups = (Store.state.followups || []).filter(f => f.tripId === trip.id);
     const tripBookings = (Store.state.bookings || []).filter(b => b.tripId === trip.id);
+    const gstRate = Number(this.draft.gstPercent || 0);
 
     main.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;">
@@ -197,7 +237,7 @@ const QuotationsView = {
 
         ${this.activeSubTab === 'overview' ? this.renderOverviewTab(trip, tripFollowups, tripBookings) : `
           <!-- Two-Column Quotation Builder + Live Client Proposal -->
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;align-items:start;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px;align-items:start;">
             
             <!-- Left: Costing & Mastersheet Pull -->
             <section class="glass-card" style="display:flex;flex-direction:column;gap:14px;">
@@ -217,16 +257,16 @@ const QuotationsView = {
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                   <select id="mastersheetPicker" style="flex:1;min-width:180px;padding:7px 10px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);font-family:inherit;font-size:12.5px;">
                     <optgroup label="Hotel Room Rates">
-                      ${(srv.hotelPrices || []).map((h, i) => `<option value="hp:${i}">${h.hotelName} - ${h.roomType} (${h.meal})${restricted ? '' : ` @ INR ${h.netRate} (+${h.markupPercent ?? 15}%)`}</option>`).join('')}
+                      ${(srv.hotelPrices || []).map((h, i) => `<option value="hp:${i}">${h.hotelName} - ${h.roomType} (${h.meal}) • Sell INR ${h.sellRate ?? h.netRate}</option>`).join('')}
                     </optgroup>
                     <optgroup label="Transport Services">
-                      ${(srv.transport || []).map((t, i) => `<option value="tr:${i}">${t.from} → ${t.to} (${t.cab})${restricted ? '' : ` @ INR ${t.rate} (+${t.markupPercent ?? 15}%)`}</option>`).join('')}
+                      ${(srv.transport || []).map((t, i) => `<option value="tr:${i}">${t.from} → ${t.to} (${t.cab}) • Sell INR ${t.sellRate ?? t.rate}</option>`).join('')}
                     </optgroup>
                     <optgroup label="Travel Activities">
-                      ${(srv.activities || []).map((a, i) => `<option value="ac:${i}">${a.name}${restricted ? '' : ` @ INR ${a.netRate} (+${a.markupPercent ?? 15}%)`}</option>`).join('')}
+                      ${(srv.activities || []).map((a, i) => `<option value="ac:${i}">${a.name} • Sell INR ${a.sellRate ?? a.netRate}</option>`).join('')}
                     </optgroup>
                     <optgroup label="Visas">
-                      ${(srv.visas || []).map((v, i) => `<option value="vs:${i}">${v.country} - ${v.type}${restricted ? '' : ` @ INR ${v.rate} (+${v.markupPercent ?? 15}%)`}</option>`).join('')}
+                      ${(srv.visas || []).map((v, i) => `<option value="vs:${i}">${v.country} - ${v.type} • Sell INR ${v.sellRate ?? v.rate}</option>`).join('')}
                     </optgroup>
                   </select>
                   <button type="button" class="nav-btn active" id="addSelectedServiceBtn" style="background:var(--accent);color:#fff;padding:7px 12px;font-size:12.5px;">+ Add</button>
@@ -234,37 +274,54 @@ const QuotationsView = {
                 </div>
               </div>
 
-              <!-- Line Items Table (With Per-Service Markup %) -->
+              <!-- Line Items Table (Net Cost + Final Selling Price + Auto-Split Markup & GST) -->
               <div style="display:flex;flex-direction:column;gap:8px;">
-                ${this.draft.items.map((item, idx) => `
-                  <div style="padding:10px;border-radius:12px;background:var(--glass-elevated);border:1px solid var(--hairline);display:grid;grid-template-columns:1fr 56px ${restricted ? '66px 26px' : '86px 66px 26px'};gap:6px;align-items:center;">
-                    <div>
-                      <div style="display:flex;align-items:center;gap:4px;">
-                        <span class="status-pill info" style="font-size:9.5px;padding:1px 6px;">${item.type}</span>
-                        ${item.customerOnly ? `<span class="status-pill warning" style="font-size:9px;padding:1px 5px;">Customer Only</span>` : ''}
+                ${this.draft.items.map((item, idx) => {
+                  const split = this.splitLinePricing(item.netCost, item.sellPrice, gstRate);
+                  return `
+                    <div style="padding:10px;border-radius:12px;background:var(--glass-elevated);border:1px solid var(--hairline);display:flex;flex-direction:column;gap:6px;">
+                      <div style="display:grid;grid-template-columns:1fr 52px ${restricted ? '86px 24px' : '82px 86px 64px 24px'};gap:6px;align-items:center;">
+                        <div>
+                          <div style="display:flex;align-items:center;gap:4px;">
+                            <span class="status-pill info" style="font-size:9.5px;padding:1px 6px;">${item.type}</span>
+                            ${item.customerOnly ? `<span class="status-pill warning" style="font-size:9px;padding:1px 5px;">Customer Only</span>` : ''}
+                          </div>
+                          <input type="text" data-item-title="${idx}" value="${item.title}" style="width:100%;margin-top:3px;border:none;background:transparent;color:var(--text-primary);font-weight:600;font-size:12.5px;outline:none;" />
+                        </div>
+                        <div>
+                          <div class="muted-text" style="font-size:10px;">Qty</div>
+                          <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
+                        </div>
+                        ${restricted ? '' : `
+                          <div>
+                            <div class="muted-text" style="font-size:10px;">Net Cost</div>
+                            <input type="number" min="0" step="0.01" data-item-cost="${idx}" value="${item.netCost}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
+                          </div>
+                        `}
+                        <div>
+                          <div class="muted-text" style="font-size:10px;">Sell Price</div>
+                          <input type="number" min="0" step="0.01" data-item-sell="${idx}" value="${item.sellPrice}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--success);font-weight:700;font-size:12px;" />
+                        </div>
+                        ${restricted ? '' : `
+                          <div>
+                            <div class="muted-text" style="font-size:10px;">Markup %</div>
+                            <input type="number" min="0" step="0.1" data-item-markup="${idx}" value="${split.markupPercent}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--accent);font-weight:700;font-size:12px;" />
+                          </div>
+                        `}
+                        <button type="button" data-remove-item="${idx}" style="border:none;background:none;color:var(--danger);cursor:pointer;font-size:14px;" title="Remove">✕</button>
                       </div>
-                      <input type="text" data-item-title="${idx}" value="${item.title}" style="width:100%;margin-top:3px;border:none;background:transparent;color:var(--text-primary);font-weight:600;font-size:12.5px;outline:none;" />
+                      ${restricted ? '' : `
+                        <div class="muted-text" style="font-size:11px;display:flex;justify-content:space-between;border-top:1px dashed var(--hairline);padding-top:4px;">
+                          <span>Unit Markup: <strong style="color:var(--success);">INR ${split.netMarkup.toLocaleString('en-IN')}</strong> (${split.markupPercent}%)</span>
+                          <span>Incl. GST (${gstRate}%): <strong>INR ${split.gst.toLocaleString('en-IN')}</strong></span>
+                        </div>
+                      `}
                     </div>
-                    <div>
-                      <div class="muted-text" style="font-size:10px;">Qty</div>
-                      <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
-                    </div>
-                    ${restricted ? '' : `
-                      <div>
-                        <div class="muted-text" style="font-size:10px;">Net (INR)</div>
-                        <input type="number" min="0" data-item-cost="${idx}" value="${item.netCost}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
-                      </div>
-                    `}
-                    <div>
-                      <div class="muted-text" style="font-size:10px;">Markup %</div>
-                      <input type="number" min="0" step="0.5" data-item-markup="${idx}" value="${item.markupPercent ?? 15}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--accent);font-weight:700;font-size:12px;" />
-                    </div>
-                    <button type="button" data-remove-item="${idx}" style="border:none;background:none;color:var(--danger);cursor:pointer;font-size:14px;" title="Remove">✕</button>
-                  </div>
-                `).join('') || `<div class="muted-text" style="text-align:center;padding:12px;">No services added yet. Pull from Contract Drive or click <strong>+ Custom / New</strong>.</div>`}
+                  `;
+                }).join('') || `<div class="muted-text" style="text-align:center;padding:12px;">No services added yet. Pull from Contract Drive or click <strong>+ Custom / New</strong>.</div>`}
               </div>
 
-              <!-- Bulk Markup Override, GST (On Markup Only), TCS & Currency -->
+              <!-- Bulk Markup Override, Inclusive GST %, TCS & Currency -->
               <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
                 <div>
                   <label class="muted-text" style="font-size:11px;display:block;">Set All Markup %</label>
@@ -274,11 +331,11 @@ const QuotationsView = {
                   </div>
                 </div>
                 <div>
-                  <label class="muted-text" style="font-size:11px;display:block;">GST on Markup</label>
+                  <label class="muted-text" style="font-size:11px;display:block;">Incl. GST on Margin</label>
                   <select id="quoteGstInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;">
-                    <option value="0" ${this.draft.gstPercent === 0 ? 'selected' : ''}>0%</option>
-                    <option value="5" ${this.draft.gstPercent === 5 ? 'selected' : ''}>5% (on Margin)</option>
-                    <option value="18" ${this.draft.gstPercent === 18 ? 'selected' : ''}>18% (on Margin)</option>
+                    <option value="0" ${this.draft.gstPercent === 0 ? 'selected' : ''}>0% GST</option>
+                    <option value="5" ${this.draft.gstPercent === 5 ? 'selected' : ''}>5% (Incl. in Spread)</option>
+                    <option value="18" ${this.draft.gstPercent === 18 ? 'selected' : ''}>18% (Incl. in Spread)</option>
                   </select>
                 </div>
                 <div>
@@ -304,7 +361,7 @@ const QuotationsView = {
                 </div>
               ` : ''}
 
-              <!-- Internal Margin & GST-on-Markup Summary (Omitted for Sales Person) -->
+              <!-- Internal Margin & Inclusive GST Summary (Omitted for Sales Person) -->
               ${restricted ? `
                 <div class="mini-pill-stat muted-text" style="font-size:12px;">
                   🔒 Supplier net rates & profit margins are hidden for <strong>Sales Person</strong> role.
@@ -312,8 +369,8 @@ const QuotationsView = {
               ` : `
                 <div class="mini-pill-stat" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;">
                   <span>Net: <strong>INR ${totals.netTotalINR.toLocaleString('en-IN')}</strong></span>
-                  <span style="color:var(--success);font-weight:700;">Markup: +INR ${Math.round(totals.markupINR).toLocaleString('en-IN')}</span>
-                  <span>GST (${this.draft.gstPercent}% on Markup): <strong>INR ${Math.round(totals.gstINR).toLocaleString('en-IN')}</strong></span>
+                  <span style="color:var(--success);font-weight:700;">Net Markup: +INR ${totals.markupINR.toLocaleString('en-IN')}</span>
+                  <span>Incl. GST (${this.draft.gstPercent}%): <strong>INR ${totals.gstINR.toLocaleString('en-IN')}</strong></span>
                 </div>
               `}
 
@@ -361,7 +418,6 @@ const QuotationsView = {
                   <div class="muted-text" style="font-size:12.5px;">Prepared for <strong>${trip.guest}</strong> • ${trip.startDate} • ${trip.nights}N • ${trip.adults} Adults${trip.children ? ', ' + trip.children + ' Children' : ''}</div>
                 </div>
 
-                <!-- Included Services List -->
                 <div style="display:flex;flex-direction:column;gap:6px;">
                   <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:var(--text-muted);">Package Components</div>
                   ${this.draft.items.map(it => `
@@ -387,7 +443,7 @@ const QuotationsView = {
                         </div>
                       ` : ''}
                       <div>
-                        <div class="muted-text" style="font-size:11.5px;">Grand Total (Incl. Taxes)</div>
+                        <div class="muted-text" style="font-size:11.5px;">Grand Total (All-Inclusive)</div>
                         <div style="font-size:18px;font-weight:800;">${this.formatMoney(totals.grandTotalINR, this.draft.currency, this.draft.fxRate)}</div>
                       </div>
                     </div>
@@ -494,7 +550,7 @@ const QuotationsView = {
     const div = document.createElement('div');
     div.innerHTML = `
       <div class="notif-backdrop hidden" id="quoteCustomBackdrop"></div>
-      <div class="glass-surface hidden" id="quoteCustomServiceModal" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(470px,calc(100vw - 24px));border-radius:20px;padding:22px;z-index:1060;">
+      <div class="glass-surface hidden" id="quoteCustomServiceModal" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(480px,calc(100vw - 24px));border-radius:20px;padding:22px;z-index:1060;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <div>
             <span class="status-pill info">Add Service Line</span>
@@ -519,19 +575,23 @@ const QuotationsView = {
 
           <div id="customSrvDynamicFields" style="display:flex;flex-direction:column;gap:10px;"></div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+          <div style="display:grid;grid-template-columns:0.8fr 1.1fr 1.1fr;gap:8px;">
             <div>
               <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Qty / Pax</label>
               <input type="number" name="qty" min="1" value="1" required style="${inputStyle}" />
             </div>
             <div>
               <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Net Cost (INR) *</label>
-              <input type="number" name="netCost" min="0" required placeholder="4500" style="${inputStyle}" />
+              <input type="number" id="customModalNetInput" name="netCost" min="0" step="0.01" required placeholder="3500" style="${inputStyle}" />
             </div>
             <div>
-              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Markup % *</label>
-              <input type="number" name="markupPercent" min="0" step="0.5" value="15" required style="${inputStyle}" />
+              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Selling Price (INR) *</label>
+              <input type="number" id="customModalSellInput" name="sellPrice" min="0" step="0.01" required placeholder="5500" style="${inputStyle}" />
             </div>
+          </div>
+
+          <div id="customModalSplitBanner" class="mini-pill-stat" style="font-size:12px;">
+            Net Markup & Inclusive GST will auto-split from (Selling Price − Net Cost).
           </div>
 
           <label style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:rgba(120,120,128,0.08);cursor:pointer;font-size:12.5px;">
@@ -557,11 +617,11 @@ const QuotationsView = {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <div>
               <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Visa Country *</label>
-              <input type="text" name="country" required placeholder="e.g. Thailand / Schengen" style="${inputStyle}" />
+              <input type="text" name="country" required placeholder="e.g. Singapore / Thailand" style="${inputStyle}" />
             </div>
             <div>
               <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Visa Type *</label>
-              <input type="text" name="subType" required placeholder="e.g. Tourist Sticker / e-Visa" style="${inputStyle}" />
+              <input type="text" name="subType" required placeholder="e.g. Tourist e-Visa" style="${inputStyle}" />
             </div>
           </div>
         `;
@@ -596,6 +656,18 @@ const QuotationsView = {
     renderDynamicInputs();
     catSel?.addEventListener('change', renderDynamicInputs);
 
+    const netInp = document.getElementById('customModalNetInput');
+    const sellInp = document.getElementById('customModalSellInput');
+    const banner = document.getElementById('customModalSplitBanner');
+    const refreshBanner = () => {
+      if (!netInp || !sellInp || !banner) return;
+      const gstRate = Number(this.draft?.gstPercent ?? 18);
+      const split = this.splitLinePricing(netInp.value, sellInp.value, gstRate);
+      banner.innerHTML = `Net Markup: <strong style="color:var(--success);">INR ${split.netMarkup.toLocaleString('en-IN')}</strong> (${split.markupPercent}%) • Incl. GST (${gstRate}%): <strong>INR ${split.gst.toLocaleString('en-IN')}</strong> • Total: <strong>INR ${split.sell.toLocaleString('en-IN')}</strong>`;
+    };
+    netInp?.addEventListener('input', refreshBanner);
+    sellInp?.addEventListener('input', refreshBanner);
+
     const closeCustomModal = () => {
       document.getElementById('quoteCustomBackdrop')?.classList.add('hidden');
       document.getElementById('quoteCustomServiceModal')?.classList.add('hidden');
@@ -612,7 +684,9 @@ const QuotationsView = {
       const cat = fd.get('category').toString();
       const qty = Math.max(1, Number(fd.get('qty') || 1));
       const netCost = Math.max(0, Number(fd.get('netCost') || 0));
-      const markupPercent = Math.max(0, Number(fd.get('markupPercent') ?? 15));
+      const sellPrice = Math.max(0, Number(fd.get('sellPrice') || netCost));
+      const gstRate = Number(this.draft.gstPercent ?? 18);
+      const split = this.splitLinePricing(netCost, sellPrice, gstRate);
       const saveToMastersheet = fd.get('saveToMastersheet') === 'on';
 
       let builtTitle = '';
@@ -630,7 +704,8 @@ const QuotationsView = {
             name: `${country} Visa`,
             type: subType,
             rate: netCost,
-            markupPercent
+            sellRate: sellPrice,
+            markupPercent: split.markupPercent
           });
         }
       } else if (cat === 'Transport') {
@@ -647,7 +722,8 @@ const QuotationsView = {
             service: subType,
             cab: subType,
             rate: netCost,
-            markupPercent
+            sellRate: sellPrice,
+            markupPercent: split.markupPercent
           });
         }
       } else if (cat === 'Hotel') {
@@ -665,7 +741,8 @@ const QuotationsView = {
             validFrom: new Date().toISOString().slice(0, 10),
             validTo: '2027-03-31',
             netRate: netCost,
-            markupPercent
+            sellRate: sellPrice,
+            markupPercent: split.markupPercent
           });
         }
       } else {
@@ -678,7 +755,8 @@ const QuotationsView = {
             ticketType: 'Attraction Entry',
             validTo: '2027-06-30',
             netRate: netCost,
-            markupPercent
+            sellRate: sellPrice,
+            markupPercent: split.markupPercent
           });
         }
       }
@@ -691,7 +769,8 @@ const QuotationsView = {
         qty,
         unitLabel,
         netCost,
-        markupPercent,
+        sellPrice,
+        markupPercent: split.markupPercent,
         customerOnly: !saveToMastersheet
       });
 
@@ -765,19 +844,28 @@ const QuotationsView = {
       const [kind, idxStr] = val.split(':');
       const idx = Number(idxStr);
       const srv = Store.state.services;
+      const gstRate = Number(this.draft.gstPercent ?? 18);
 
       if (kind === 'hp' && srv.hotelPrices[idx]) {
         const h = srv.hotelPrices[idx];
-        this.draft.items.push({ type: 'Hotel', title: `${h.hotelName} (${h.roomType} • ${h.meal})`, qty: trip.nights || 1, unitLabel: 'Nights', netCost: Number(h.netRate), markupPercent: Number(h.markupPercent ?? 15) });
+        const net = Number(h.netRate);
+        const sell = Number(h.sellRate ?? this.sellFromMarkupPercent(net, h.markupPercent ?? 15, gstRate).sell);
+        this.draft.items.push({ type: 'Hotel', title: `${h.hotelName} (${h.roomType} • ${h.meal})`, qty: trip.nights || 1, unitLabel: 'Nights', netCost: net, sellPrice: sell, markupPercent: this.splitLinePricing(net, sell, gstRate).markupPercent });
       } else if (kind === 'tr' && srv.transport[idx]) {
         const t = srv.transport[idx];
-        this.draft.items.push({ type: 'Transport', title: `${t.from} → ${t.to} (${t.cab})`, qty: 1, unitLabel: 'Trip', netCost: Number(t.rate), markupPercent: Number(t.markupPercent ?? 15) });
+        const net = Number(t.rate);
+        const sell = Number(t.sellRate ?? this.sellFromMarkupPercent(net, t.markupPercent ?? 15, gstRate).sell);
+        this.draft.items.push({ type: 'Transport', title: `${t.from} → ${t.to} (${t.cab})`, qty: 1, unitLabel: 'Trip', netCost: net, sellPrice: sell, markupPercent: this.splitLinePricing(net, sell, gstRate).markupPercent });
       } else if (kind === 'ac' && srv.activities[idx]) {
         const a = srv.activities[idx];
-        this.draft.items.push({ type: 'Activity', title: a.name, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: Number(a.netRate), markupPercent: Number(a.markupPercent ?? 15) });
+        const net = Number(a.netRate);
+        const sell = Number(a.sellRate ?? this.sellFromMarkupPercent(net, a.markupPercent ?? 15, gstRate).sell);
+        this.draft.items.push({ type: 'Activity', title: a.name, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: net, sellPrice: sell, markupPercent: this.splitLinePricing(net, sell, gstRate).markupPercent });
       } else if (kind === 'vs' && srv.visas[idx]) {
         const v = srv.visas[idx];
-        this.draft.items.push({ type: 'Visa', title: `${v.country} (${v.type})`, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: Number(v.rate), markupPercent: Number(v.markupPercent ?? 15) });
+        const net = Number(v.rate);
+        const sell = Number(v.sellRate ?? this.sellFromMarkupPercent(net, v.markupPercent ?? 15, gstRate).sell);
+        this.draft.items.push({ type: 'Visa', title: `${v.country} (${v.type})`, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: net, sellPrice: sell, markupPercent: this.splitLinePricing(net, sell, gstRate).markupPercent });
       }
       this.render();
     });
@@ -800,16 +888,33 @@ const QuotationsView = {
       });
     });
 
+    // Editing Net Cost keeps Selling Price fixed and re-splits Markup & GST
     document.querySelectorAll('[data-item-cost]').forEach(inp => {
       inp.addEventListener('change', (e) => {
-        this.draft.items[Number(inp.dataset.itemCost)].netCost = Math.max(0, Number(e.target.value || 0));
+        const item = this.draft.items[Number(inp.dataset.itemCost)];
+        item.netCost = Math.max(0, Number(e.target.value || 0));
+        item.markupPercent = this.splitLinePricing(item.netCost, item.sellPrice, this.draft.gstPercent).markupPercent;
         this.render();
       });
     });
 
+    // Editing Selling Price keeps Net Cost fixed and re-splits Markup & Inclusive GST
+    document.querySelectorAll('[data-item-sell]').forEach(inp => {
+      inp.addEventListener('change', (e) => {
+        const item = this.draft.items[Number(inp.dataset.itemSell)];
+        item.sellPrice = Math.max(0, Number(e.target.value || 0));
+        item.markupPercent = this.splitLinePricing(item.netCost, item.sellPrice, this.draft.gstPercent).markupPercent;
+        this.render();
+      });
+    });
+
+    // Editing Markup % forward-calculates new Selling Price
     document.querySelectorAll('[data-item-markup]').forEach(inp => {
       inp.addEventListener('change', (e) => {
-        this.draft.items[Number(inp.dataset.itemMarkup)].markupPercent = Math.max(0, Number(e.target.value || 0));
+        const item = this.draft.items[Number(inp.dataset.itemMarkup)];
+        const pct = Math.max(0, Number(e.target.value || 0));
+        item.markupPercent = pct;
+        item.sellPrice = this.sellFromMarkupPercent(item.netCost, pct, this.draft.gstPercent).sell;
         this.render();
       });
     });
@@ -825,12 +930,19 @@ const QuotationsView = {
       const val = document.getElementById('bulkMarkupInput')?.value;
       if (val === '' || val === null) return;
       const pct = Math.max(0, Number(val));
-      this.draft.items.forEach(it => { it.markupPercent = pct; });
+      this.draft.items.forEach(it => {
+        it.markupPercent = pct;
+        it.sellPrice = this.sellFromMarkupPercent(it.netCost, pct, this.draft.gstPercent).sell;
+      });
       this.render();
     });
 
+    // Changing GST % keeps Selling Price locked and re-splits Net Markup vs Inclusive GST inside the spread
     document.getElementById('quoteGstInput')?.addEventListener('change', (e) => {
       this.draft.gstPercent = Number(e.target.value || 0);
+      this.draft.items.forEach(it => {
+        it.markupPercent = this.splitLinePricing(it.netCost, it.sellPrice, this.draft.gstPercent).markupPercent;
+      });
       this.render();
     });
 
