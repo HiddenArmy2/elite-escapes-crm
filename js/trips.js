@@ -1,4 +1,5 @@
 const TripsView = {
+  activeSubView: 'pipeline', // 'pipeline' | 'sales-reports' | 'trip-requests'
   activeStatus: 'New Query',
   searchQuery: '',
   selectedBookingTypes: ['Complete Package'],
@@ -33,6 +34,25 @@ const TripsView = {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
         document.querySelector('[data-menu="trips"]')?.classList.add('active');
+        this.activeSubView = 'pipeline';
+        this.render();
+      });
+    });
+
+    document.querySelectorAll('[data-route="sales-reports"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+        document.querySelector('[data-menu="trips"]')?.classList.add('active');
+        this.activeSubView = 'sales-reports';
+        this.render();
+      });
+    });
+
+    document.querySelectorAll('[data-route="trip-requests"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+        document.querySelector('[data-menu="trips"]')?.classList.add('active');
+        this.activeSubView = 'trip-requests';
         this.render();
       });
     });
@@ -43,6 +63,10 @@ const TripsView = {
     const d = new Date(dateStr);
     if (isNaN(d)) return dateStr;
     return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  },
+
+  formatINR(num) {
+    return 'INR ' + Number(num || 0).toLocaleString('en-IN');
   },
 
   normalizeTypes(trip) {
@@ -74,6 +98,16 @@ const TripsView = {
   },
 
   render() {
+    Store.activeViewName = 'trips';
+    if (this.activeSubView === 'sales-reports') {
+      this.renderSalesReports();
+      return;
+    }
+    if (this.activeSubView === 'trip-requests') {
+      this.renderTripPlanRequests();
+      return;
+    }
+
     const main = document.getElementById('app-main');
     if (!main) return;
 
@@ -190,7 +224,6 @@ const TripsView = {
       </div>
     `;
 
-    // Bind Events
     main.querySelectorAll('#tripStatusTabs .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.activeStatus = btn.dataset.status;
@@ -219,13 +252,149 @@ const TripsView = {
     document.getElementById('tripsAddNewBtn')?.addEventListener('click', () => this.openNewQueryDrawer());
   },
 
+  renderSalesReports() {
+    const main = document.getElementById('app-main');
+    if (!main) return;
+
+    const trips = Store.getTrips();
+    const totalPipeline = trips.reduce((s, t) => s + Number(t.totalAmount || 0), 0);
+    const totalCollected = trips.reduce((s, t) => s + Number(t.paidAmount || 0), 0);
+    const converted = trips.filter(t => ['Converted', 'On Trip', 'Past Trips'].includes(t.status));
+    const convRate = trips.length ? Math.round((converted.length / trips.length) * 100) : 0;
+
+    // Group by Destination & Team
+    const byDest = {};
+    const byTeam = {};
+    trips.forEach(t => {
+      const d = t.destination || 'Other';
+      if (!byDest[d]) byDest[d] = { count: 0, value: 0 };
+      byDest[d].count++;
+      byDest[d].value += Number(t.totalAmount || 0);
+
+      const rep = t.team || 'Unassigned';
+      if (!byTeam[rep]) byTeam[rep] = { leads: 0, won: 0, revenue: 0 };
+      byTeam[rep].leads++;
+      if (['Converted', 'On Trip', 'Past Trips'].includes(t.status)) byTeam[rep].won++;
+      byTeam[rep].revenue += Number(t.totalAmount || 0);
+    });
+
+    main.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div class="shell-header">
+          <div>
+            <span class="status-pill info">Analytics & MIS • ${Store.state.org.code}</span>
+            <h1>Sales Reports</h1>
+          </div>
+          <button class="seg-btn active" id="backToPipelineFromReports" style="flex:none;padding:8px 14px;">← Back to Trips Pipeline</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;">
+          <div class="glass-card"><div class="muted-text" style="font-size:12px;">Total Pipeline Value</div><div style="font-size:20px;font-weight:700;margin-top:4px;">${this.formatINR(totalPipeline)}</div></div>
+          <div class="glass-card"><div class="muted-text" style="font-size:12px;">Total Collected</div><div style="font-size:20px;font-weight:700;color:var(--success);margin-top:4px;">${this.formatINR(totalCollected)}</div></div>
+          <div class="glass-card"><div class="muted-text" style="font-size:12px;">Converted Trips</div><div style="font-size:20px;font-weight:700;margin-top:4px;">${converted.length} / ${trips.length}</div></div>
+          <div class="glass-card"><div class="muted-text" style="font-size:12px;">Win Conversion Rate</div><div style="font-size:20px;font-weight:700;color:var(--accent);margin-top:4px;">${convRate}%</div></div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
+          <section class="glass-card">
+            <h2 style="font-size:16px;margin-bottom:12px;">Pipeline by Destination</h2>
+            ${Object.entries(byDest).map(([dest, stat]) => `
+              <div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--hairline);font-size:13.5px;">
+                <span><strong>${dest}</strong> <span class="muted-text">(${stat.count} queries)</span></span>
+                <strong>${this.formatINR(stat.value)}</strong>
+              </div>
+            `).join('')}
+          </section>
+
+          <section class="glass-card">
+            <h2 style="font-size:16px;margin-bottom:12px;">Team Performance Leaderboard</h2>
+            ${Object.entries(byTeam).map(([rep, stat]) => `
+              <div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--hairline);font-size:13.5px;">
+                <span><strong>${rep}</strong> <span class="muted-text">(${stat.won}/${stat.leads} won)</span></span>
+                <strong style="color:var(--success);">${this.formatINR(stat.revenue)}</strong>
+              </div>
+            `).join('')}
+          </section>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('backToPipelineFromReports')?.addEventListener('click', () => {
+      this.activeSubView = 'pipeline';
+      this.render();
+    });
+  },
+
+  renderTripPlanRequests() {
+    const main = document.getElementById('app-main');
+    if (!main) return;
+
+    const quotesMap = Store.state.quotations || {};
+    const pendingRequests = Store.getTrips().filter(t =>
+      t.status === 'New Query' || !(quotesMap[t.id] && quotesMap[t.id].length > 0)
+    );
+
+    main.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div class="shell-header">
+          <div>
+            <span class="status-pill warning">Awaiting Itinerary / Quote • ${Store.state.org.code}</span>
+            <h1>Trip Plan Requests (${pendingRequests.length})</h1>
+          </div>
+          <button class="nav-btn active" id="reqAddNewQueryBtn" style="background:var(--accent);color:#fff;padding:9px 16px;font-weight:600;">
+            + New Plan Request
+          </button>
+        </div>
+
+        <section class="glass-card" style="padding:0;overflow:hidden;">
+          <div style="overflow-x:auto;">
+            <table style="width:100%;border-collapse:collapse;text-align:left;font-size:13.5px;">
+              <thead>
+                <tr style="border-bottom:1px solid var(--hairline);color:var(--text-muted);font-size:12px;background:rgba(120,120,128,0.05);">
+                  <th style="padding:12px 16px;">Trip ID</th>
+                  <th style="padding:12px 14px;">Client & Contact</th>
+                  <th style="padding:12px 14px;">Requested Destination & Dates</th>
+                  <th style="padding:12px 14px;">Services Requested</th>
+                  <th style="padding:12px 16px;text-align:right;">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${pendingRequests.map(t => `
+                  <tr style="border-bottom:1px solid var(--hairline);">
+                    <td style="padding:13px 16px;font-weight:700;color:var(--accent);">#${t.id}</td>
+                    <td style="padding:13px 14px;">
+                      <div style="font-weight:600;">${t.guest}</div>
+                      <div class="muted-text" style="font-size:12px;">${t.phone} • ${t.team}</div>
+                    </td>
+                    <td style="padding:13px 14px;">
+                      <div style="font-weight:600;">${t.destination}</div>
+                      <div class="muted-text" style="font-size:12px;">${this.formatDate(t.startDate)} • ${t.nights}N • ${t.adults}A${t.children ? ', ' + t.children + 'C' : ''}</div>
+                    </td>
+                    <td style="padding:13px 14px;">
+                      ${this.normalizeTypes(t).map(bt => `<span class="status-pill warning" style="font-size:10.5px;margin-right:4px;">${bt}</span>`).join('')}
+                    </td>
+                    <td style="padding:13px 16px;text-align:right;">
+                      <button class="nav-btn active" data-open-trip="${t.id}" style="background:var(--accent);color:#fff;padding:6px 13px;font-size:12px;font-weight:600;">
+                        Build Quote →
+                      </button>
+                    </td>
+                  </tr>
+                `).join('') || `<tr><td colspan="5" style="padding:26px;text-align:center;" class="muted-text">All incoming trip plan requests already have quotes!</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    `;
+
+    document.getElementById('reqAddNewQueryBtn')?.addEventListener('click', () => this.openNewQueryDrawer());
+  },
+
   addBookingTypeService(value) {
     if (!value) return;
     if (value === 'Complete Package') {
-      // Complete Package stands alone; clear individual services
       this.selectedBookingTypes = ['Complete Package'];
     } else {
-      // Adding any individual service automatically removes Complete Package
       this.selectedBookingTypes = this.selectedBookingTypes.filter(t => t !== 'Complete Package');
       if (!this.selectedBookingTypes.includes(value)) {
         this.selectedBookingTypes.push(value);
@@ -270,7 +439,6 @@ const TripsView = {
       <aside class="glass-surface hidden" id="newQueryDrawer" style="position:fixed;inset:0;width:100vw;height:100vh;z-index:1000;padding:24px 20px 40px;overflow-y:auto;">
         <div style="max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:18px;">
           
-          <!-- Full-Screen Header -->
           <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hairline);padding-bottom:14px;">
             <div>
               <span class="status-pill info">New Lead • ${Store.state.org.code}</span>
@@ -280,8 +448,6 @@ const TripsView = {
           </div>
 
           <form id="newQueryForm" style="display:flex;flex-direction:column;gap:16px;">
-            
-            <!-- Booking Type Dropdown + Add Service Button -->
             <div>
               <label class="muted-text" style="font-size:12.5px;font-weight:600;display:block;margin-bottom:6px;">
                 Booking Type * <span style="font-weight:400;">(Select individual services one by one, or Complete Package)</span>
@@ -297,7 +463,6 @@ const TripsView = {
               <div id="selectedServicesChips" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;min-height:32px;align-items:center;"></div>
             </div>
 
-            <!-- Row 1: Guest & Phone -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
               <div>
                 <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Guest Name *</label>
@@ -309,7 +474,6 @@ const TripsView = {
               </div>
             </div>
 
-            <!-- Row 2: Destination & Lead Source -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
               <div>
                 <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Destination *</label>
@@ -327,7 +491,6 @@ const TripsView = {
               </div>
             </div>
 
-            <!-- Row 3: Travel Date, Nights, Adults, Children -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;">
               <div>
                 <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Travel Date *</label>
@@ -347,7 +510,6 @@ const TripsView = {
               </div>
             </div>
 
-            <!-- Row 4: Assign To & Est. Budget -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
               <div>
                 <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Assign To</label>
@@ -361,7 +523,6 @@ const TripsView = {
               </div>
             </div>
 
-            <!-- Row 5: Tags & Notes -->
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
               <div>
                 <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Tags (comma-separated)</label>
@@ -373,14 +534,12 @@ const TripsView = {
               </div>
             </div>
 
-            <!-- Submit & Cancel Bar -->
             <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;padding-top:14px;border-top:1px solid var(--hairline);">
               <button type="button" id="cancelQueryDrawerBtn" class="seg-btn active" style="flex:none;padding:11px 20px;">Cancel</button>
               <button type="submit" class="nav-btn active" style="background:var(--accent);color:#fff;padding:11px 24px;font-weight:600;font-size:14px;">
                 Save Query to Pipeline
               </button>
             </div>
-
           </form>
         </div>
       </aside>
@@ -391,7 +550,6 @@ const TripsView = {
 
     const dropdown = document.getElementById('bookingTypeDropdown');
     dropdown?.addEventListener('change', (e) => {
-      // Immediately reflect single selection if user hasn't explicitly built a custom list yet
       const val = e.target.value;
       if (val === 'Complete Package') {
         this.addBookingTypeService('Complete Package');
@@ -424,6 +582,7 @@ const TripsView = {
       const randomId = String(Math.floor(5100000 + Math.random() * 899999));
       const rawTags = (fd.get('tags') || '').toString().split(',').map(s => s.trim()).filter(Boolean);
       const finalTypes = [...this.selectedBookingTypes];
+      const todayIso = new Date().toISOString().slice(0, 10);
 
       Store.addTrip({
         id: randomId,
@@ -439,6 +598,7 @@ const TripsView = {
         children: Number(fd.get('children') || 0),
         status: 'New Query',
         team: fd.get('team').toString(),
+        createdAt: todayIso,
         updatedAt: 'Just now',
         tags: rawTags.length ? rawTags : ['New Lead'],
         notes: (fd.get('notes') || '').toString().trim(),
@@ -451,6 +611,7 @@ const TripsView = {
       this.renderSelectedBookingTypes();
 
       this.closeNewQueryDrawer();
+      this.activeSubView = 'pipeline';
       this.activeStatus = 'New Query';
       this.render();
     });

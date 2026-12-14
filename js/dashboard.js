@@ -1,9 +1,5 @@
-/* ==========================================================================
-   Elite Escapes Travel — Executive Dashboard Module (Stage 2)
-   ========================================================================== */
-
 const DashboardView = {
-  salesPeriod: 'Today',
+  salesPeriod: 'Month',
   liveTripTab: 'Live',
 
   init() {
@@ -14,14 +10,11 @@ const DashboardView = {
   },
 
   bindRoutes() {
-    document.querySelectorAll('[data-route]').forEach(el => {
+    document.querySelectorAll('[data-route="dashboard"]').forEach(el => {
       el.addEventListener('click', () => {
-        const route = el.dataset.route;
         document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-        if (route === 'dashboard') {
-          document.querySelector('.nav-btn[data-route="dashboard"]')?.classList.add('active');
-          this.render();
-        }
+        document.querySelector('.nav-btn[data-route="dashboard"]')?.classList.add('active');
+        this.render();
       });
     });
   },
@@ -30,19 +23,51 @@ const DashboardView = {
     return 'INR ' + Number(num || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
   },
 
+  parseLocalDate(dateStr) {
+    if (!dateStr) return null;
+    const clean = dateStr.slice(0, 10);
+    const d = new Date(clean + 'T00:00:00');
+    return isNaN(d) ? null : d;
+  },
+
+  dayDiffFromToday(dateStr) {
+    const target = this.parseLocalDate(dateStr);
+    if (!target) return null;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((target - today) / (1000 * 60 * 60 * 24));
+  },
+
+  getEndDateStr(trip) {
+    const start = this.parseLocalDate(trip.startDate);
+    if (!start) return null;
+    start.setDate(start.getDate() + Math.max(0, Number(trip.nights || 0)));
+    return start.toISOString().slice(0, 10);
+  },
+
   getSalesMetrics() {
     const trips = Store.getTrips();
-    if (this.salesPeriod === 'Today') {
-      return { revenue: 25485, leads: 1, quotes: 2, conversion: '33%' };
-    }
-    if (this.salesPeriod === 'Week') {
-      return { revenue: 217485, leads: 4, quotes: 6, conversion: '42%' };
-    }
-    const totalRev = trips.reduce((sum, t) => sum + (t.totalAmount || 0), 0);
-    return { revenue: totalRev, leads: trips.length, quotes: 9, conversion: '48%' };
+    const maxAgeDays = this.salesPeriod === 'Today' ? 0 : (this.salesPeriod === 'Week' ? 7 : 30);
+
+    const periodTrips = trips.filter(t => {
+      if (!t.createdAt) return this.salesPeriod === 'Month';
+      const diff = this.dayDiffFromToday(t.createdAt);
+      if (diff === null) return this.salesPeriod === 'Month';
+      return diff <= 0 && Math.abs(diff) <= maxAgeDays;
+    });
+
+    const revenue = periodTrips.reduce((sum, t) => sum + Number(t.totalAmount || 0), 0);
+    const leads = periodTrips.length;
+    const quotesMap = Store.state.quotations || {};
+    const quotes = periodTrips.reduce((sum, t) => sum + (quotesMap[t.id]?.length || (t.totalAmount > 0 ? 1 : 0)), 0);
+    const convertedCount = periodTrips.filter(t => ['Converted', 'On Trip', 'Past Trips'].includes(t.status)).length;
+    const conversion = leads > 0 ? `${Math.round((convertedCount / leads) * 100)}%` : '0%';
+
+    return { revenue, leads, quotes, conversion };
   },
 
   render() {
+    Store.activeViewName = 'dashboard';
     const main = document.getElementById('app-main');
     if (!main) return;
 
@@ -51,21 +76,45 @@ const DashboardView = {
     const followups = Store.state.followups || [];
     const trips = Store.getTrips();
 
-    const incomingToday = payments.filter(p => p.type === 'incoming' && p.dueDate === 'Today')
-      .reduce((s, p) => s + p.amount, 0);
+    const incomingToday = payments.filter(p => p.type === 'incoming' && p.status !== 'Paid' && p.dueDate === 'Today')
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
     const incomingOverdue = payments.filter(p => p.type === 'incoming' && p.status === 'Overdue')
-      .reduce((s, p) => s + p.amount, 0);
-    const outgoingDue = payments.filter(p => p.type === 'outgoing')
-      .reduce((s, p) => s + p.amount, 0);
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const outgoingDue = payments.filter(p => p.type === 'outgoing' && p.status !== 'Paid')
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
 
     const fuToday = followups.filter(f => !f.done && f.due === 'Today').length;
     const fuYesterday = followups.filter(f => !f.done && f.due === 'Yesterday').length;
     const fuNext7 = followups.filter(f => !f.done).length;
 
+    // Real Date Calculations for Trips Starting & Ending
+    const startingToday = trips.filter(t => this.dayDiffFromToday(t.startDate) === 0).length;
+    const startingYesterday = trips.filter(t => this.dayDiffFromToday(t.startDate) === -1).length;
+    const startingNext7 = trips.filter(t => {
+      const d = this.dayDiffFromToday(t.startDate);
+      return d !== null && d >= 1 && d <= 7;
+    }).length;
+
+    const endingToday = trips.filter(t => this.dayDiffFromToday(this.getEndDateStr(t)) === 0).length;
+    const endingTomorrow = trips.filter(t => this.dayDiffFromToday(this.getEndDateStr(t)) === 1).length;
+    const endingPrev7 = trips.filter(t => {
+      const d = this.dayDiffFromToday(this.getEndDateStr(t));
+      return d !== null && d <= -1 && d >= -7;
+    }).length;
+
+    // Real Date Filtering for Live Trips with Due Payments
     const filteredLiveTrips = trips.filter(t => {
-      if (this.liveTripTab === 'Live') return t.status === 'On Trip' || t.paidAmount < t.totalAmount;
-      if (this.liveTripTab === 'Ended Yesterday') return t.status === 'Past Trips';
-      return t.status === 'Converted';
+      const startDiff = this.dayDiffFromToday(t.startDate);
+      const endDiff = this.dayDiffFromToday(this.getEndDateStr(t));
+
+      if (this.liveTripTab === 'Live') {
+        return t.status === 'On Trip' || (startDiff !== null && endDiff !== null && startDiff <= 0 && endDiff >= 0);
+      }
+      if (this.liveTripTab === 'Ended Yesterday') {
+        return endDiff === -1 || t.status === 'Past Trips';
+      }
+      // Starts in 7 Days
+      return startDiff !== null && startDiff >= 1 && startDiff <= 7;
     });
 
     main.innerHTML = `
@@ -180,33 +229,33 @@ const DashboardView = {
                     <div style="font-size:15px;font-weight:700;">✓ Clear</div>
                   </div>
                   <div>
-                    <div class="muted-text" style="font-size:11px;">Yesterday</div>
-                    <div style="font-size:15px;font-weight:700;color:var(--warning);">${this.formatINR(outgoingDue)}</div>
+                    <div class="muted-text" style="font-size:11px;">Payable</div>
+                    <div style="font-size:15px;font-weight:700;color:var(--warning);">${outgoingDue > 0 ? this.formatINR(outgoingDue) : '✓ Clear'}</div>
                   </div>
                 </div>
               </div>
             </div>
           </section>
 
-          <!-- Trip Starting and Endings -->
+          <!-- Trip Starting and Endings (Calculated Dynamically) -->
           <section class="glass-card">
             <h2 style="font-size:16px;letter-spacing:-0.01em;margin-bottom:14px;">Trip Starting and Endings</h2>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
               <div class="mini-pill-stat">
                 <div style="font-size:13px;font-weight:600;margin-bottom:8px;">Trips Starting →</div>
                 <div style="display:flex;justify-content:space-between;text-align:center;">
-                  <div><div class="muted-text" style="font-size:11px;">Today</div><strong>1</strong></div>
-                  <div><div class="muted-text" style="font-size:11px;">Yesterday</div><strong>0</strong></div>
-                  <div><div class="muted-text" style="font-size:11px;">Next 7 Days</div><strong>0</strong></div>
+                  <div><div class="muted-text" style="font-size:11px;">Today</div><strong>${startingToday}</strong></div>
+                  <div><div class="muted-text" style="font-size:11px;">Yesterday</div><strong>${startingYesterday}</strong></div>
+                  <div><div class="muted-text" style="font-size:11px;">Next 7 Days</div><strong>${startingNext7}</strong></div>
                 </div>
               </div>
 
               <div class="mini-pill-stat">
                 <div style="font-size:13px;font-weight:600;margin-bottom:8px;">Trips Ending →</div>
                 <div style="display:flex;justify-content:space-between;text-align:center;">
-                  <div><div class="muted-text" style="font-size:11px;">Today</div><strong>0</strong></div>
-                  <div><div class="muted-text" style="font-size:11px;">Tomorrow</div><strong>1</strong></div>
-                  <div><div class="muted-text" style="font-size:11px;">Prev 7 Days</div><strong>2</strong></div>
+                  <div><div class="muted-text" style="font-size:11px;">Today</div><strong>${endingToday}</strong></div>
+                  <div><div class="muted-text" style="font-size:11px;">Tomorrow</div><strong>${endingTomorrow}</strong></div>
+                  <div><div class="muted-text" style="font-size:11px;">Prev 7 Days</div><strong>${endingPrev7}</strong></div>
                 </div>
               </div>
             </div>
@@ -239,8 +288,8 @@ const DashboardView = {
                   const due = (t.totalAmount || 0) - (t.paidAmount || 0);
                   return `
                     <tr style="border-bottom:1px solid var(--hairline);">
-                      <td style="padding:12px 8px;">
-                        <div style="font-weight:600;">${t.guest}</div>
+                      <td style="padding:12px 8px;" data-open-trip="${t.id}">
+                        <div style="font-weight:600;cursor:pointer;">${t.guest}</div>
                         <div class="muted-text" style="font-size:12px;">${t.source} • #${t.id}</div>
                       </td>
                       <td style="padding:12px 8px;">
@@ -255,7 +304,7 @@ const DashboardView = {
                       </td>
                     </tr>
                   `;
-                }).join('') || `<tr><td colspan="4" class="muted-text" style="padding:16px;text-align:center;">No trips in this filter.</td></tr>`}
+                }).join('') || `<tr><td colspan="4" class="muted-text" style="padding:16px;text-align:center;">No trips in "${this.liveTripTab}" window.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -264,7 +313,6 @@ const DashboardView = {
       </div>
     `;
 
-    // Bind Dashboard Interactive Controls
     main.querySelectorAll('#salesPeriodTabs .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.salesPeriod = btn.dataset.period;
@@ -289,8 +337,6 @@ const DashboardView = {
     document.getElementById('dashQuickAddBtn')?.addEventListener('click', () => {
       if (window.TripsView && typeof window.TripsView.openNewQueryDrawer === 'function') {
         window.TripsView.openNewQueryDrawer();
-      } else {
-        alert('Stage 3 (js/trips.js) will hook up the + Add New Query drawer here!');
       }
     });
   }

@@ -4,6 +4,12 @@ const STORAGE_KEY = 'elite_escapes_crm_v1';
 const SUPABASE_URL = '';      // e.g. 'https://xyzcompany.supabase.co'
 const SUPABASE_ANON_KEY = ''; // e.g. 'eyJhbGciOiJIUzI1NiIsInR5cCI6...'
 
+function relIsoDate(offsetDays) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
 const DEFAULT_DATA = {
   theme: 'light',
   activeRole: 'Admin',
@@ -35,15 +41,17 @@ const DEFAULT_DATA = {
       guest: 'Mr. Rajiv Ranjan Jha',
       phone: '+91-9835011220',
       source: 'DQ',
-      bookingType: 'Complete Package',
+      bookingType: 'Visa Only',
+      bookingTypes: ['Visa Only'],
       destination: 'United States of America',
-      startDate: '2027-01-14',
-      nights: 1,
+      startDate: relIsoDate(18),
+      nights: 10,
       adults: 2,
       children: 0,
       status: 'New Query',
       team: 'Abhishek Kumar',
-      updatedAt: 'a day ago',
+      createdAt: relIsoDate(0),
+      updatedAt: 'Today',
       tags: ['Visa Booking'],
       totalAmount: 185000,
       paidAmount: 0
@@ -54,14 +62,16 @@ const DEFAULT_DATA = {
       phone: '+91-9431022441',
       source: 'REPEAT',
       bookingType: 'Complete Package',
+      bookingTypes: ['Complete Package'],
       destination: 'Kerala',
-      startDate: '2026-12-25',
+      startDate: relIsoDate(4),
       nights: 5,
       adults: 8,
       children: 2,
       status: 'In Progress',
       team: 'Krishna R.V.',
-      updatedAt: '10 days ago',
+      createdAt: relIsoDate(-3),
+      updatedAt: '3 days ago',
       tags: ['Package Customized', 'Flight Booking'],
       totalAmount: 245000,
       paidAmount: 100000
@@ -72,14 +82,16 @@ const DEFAULT_DATA = {
       phone: '+91-9934567812',
       source: 'DQ',
       bookingType: 'Complete Package',
+      bookingTypes: ['Complete Package'],
       destination: 'Singapore',
-      startDate: '2027-01-09',
+      startDate: relIsoDate(2),
       nights: 6,
       adults: 2,
       children: 2,
       status: 'Converted',
       team: 'Krishna R.V.',
-      updatedAt: 'on 5 Nov, 2026',
+      createdAt: relIsoDate(-10),
+      updatedAt: 'Yesterday',
       tags: ['Package Customized', 'Visa Booking'],
       totalAmount: 192000,
       paidAmount: 120000
@@ -89,14 +101,16 @@ const DEFAULT_DATA = {
       guest: 'Mr. Rahul Benipuri',
       phone: '+91-9123456780',
       source: 'DQ',
-      bookingType: 'Complete Package',
+      bookingType: 'Hotel Only',
+      bookingTypes: ['Hotel Only'],
       destination: 'Mumbai',
-      startDate: '2026-12-12',
+      startDate: relIsoDate(0),
       nights: 1,
       adults: 2,
       children: 1,
       status: 'On Trip',
       team: 'Abhishek Kumar',
+      createdAt: relIsoDate(-2),
       updatedAt: 'Today',
       tags: ['Hotel Only'],
       totalAmount: 25485,
@@ -104,11 +118,11 @@ const DEFAULT_DATA = {
     }
   ],
   payments: [
-    { id: 'p1', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 1242, dueDate: 'Today', status: 'Upcoming', comment: '' },
-    { id: 'p2', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 19050, dueDate: 'Today', status: 'Upcoming', comment: '' },
-    { id: 'p3', type: 'incoming', tripId: '4809296', guest: 'Mrs. Aradhya Singh', amount: 16500, dueDate: 'in 3 days', status: 'Upcoming', comment: '' },
-    { id: 'p4', type: 'incoming', tripId: '5095715', guest: 'Mr. Rahul Benipuri', amount: 25485, dueDate: 'Overdue', status: 'Overdue', comment: '' },
-    { id: 'p5', type: 'outgoing', tripId: '5010310', supplier: 'Harsh Travels', amount: 24414.86, dueDate: 'Yesterday', status: 'Overdue', comment: '' }
+    { id: 'p1', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 1242, dueDate: 'Today', status: 'Upcoming', verified: false, comment: '' },
+    { id: 'p2', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 19050, dueDate: 'Today', status: 'Upcoming', verified: false, comment: '' },
+    { id: 'p3', type: 'incoming', tripId: '4809296', guest: 'Mrs. Aradhya Singh', amount: 16500, dueDate: 'in 3 days', status: 'Upcoming', verified: false, comment: '' },
+    { id: 'p4', type: 'incoming', tripId: '5095715', guest: 'Mr. Rahul Benipuri', amount: 25485, dueDate: 'Overdue', status: 'Overdue', verified: false, comment: '' },
+    { id: 'p5', type: 'outgoing', tripId: '5010310', supplier: 'Harsh Travels', amount: 24414.86, dueDate: 'Yesterday', status: 'Overdue', verified: false, comment: '' }
   ],
   followups: [
     { id: 'f1', tripId: '5010310', guest: 'Mr. Jitendra Kishore Verma', note: 'Confirm Munnar resort room upgrade', due: 'Today', done: false },
@@ -145,6 +159,8 @@ const Store = {
   supabase: null,
   syncTimer: null,
   isApplyingRemote: false,
+  isInitialCloudSyncing: false,
+  activeViewName: 'dashboard',
 
   init() {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -154,14 +170,29 @@ const Store = {
     this.initCloudSync();
   },
 
+  rerenderActiveView() {
+    const map = {
+      dashboard: () => window.DashboardView?.render(),
+      trips: () => window.TripsView?.render(),
+      bookings: () => window.BookingsView?.render(),
+      accounting: () => window.AccountingView?.render(),
+      services: () => window.ServicesView?.render(),
+      suppliers: () => window.SuppliersView?.render(),
+      quotations: () => window.QuotationsView?.render(),
+      organization: () => window.OrganizationView?.render()
+    };
+    const fn = map[this.activeViewName] || map.dashboard;
+    fn();
+  },
+
   async initCloudSync() {
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !window.supabase) return;
 
+    this.isInitialCloudSyncing = true;
     try {
       this.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
       const orgCode = this.state.org?.code || 'EETEXM';
 
-      // 1. Fetch latest cloud snapshot on load
       const { data, error } = await this.supabase
         .from('eet_workspace_state')
         .select('payload')
@@ -169,16 +200,16 @@ const Store = {
         .maybeSingle();
 
       if (!error && data && data.payload) {
+        this.isApplyingRemote = true;
         const localTheme = this.state.theme;
         this.state = { ...data.payload, theme: localTheme };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-        if (window.DashboardView) window.DashboardView.render();
+        this.rerenderActiveView();
+        this.isApplyingRemote = false;
       } else if (!error && !data) {
-        // Seed initial cloud row if empty
         await this.pushToCloudNow();
       }
 
-      // 2. Subscribe to real-time updates from other staff devices
       this.supabase
         .channel('eet-live-sync')
         .on(
@@ -190,28 +221,28 @@ const Store = {
             const localTheme = this.state.theme;
             this.state = { ...payload.new.payload, theme: localTheme };
             localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-            if (window.DashboardView && document.querySelector('.nav-btn[data-route="dashboard"]')?.classList.contains('active')) {
-              window.DashboardView.render();
-            }
+            this.rerenderActiveView();
             this.isApplyingRemote = false;
           }
         )
         .subscribe();
     } catch (err) {
       console.warn('Supabase offline fallback active:', err.message);
+    } finally {
+      this.isInitialCloudSyncing = false;
     }
   },
 
   save() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-    if (!this.supabase || this.isApplyingRemote) return;
+    if (!this.supabase || this.isApplyingRemote || this.isInitialCloudSyncing) return;
 
     clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => this.pushToCloudNow(), 400);
   },
 
   async pushToCloudNow() {
-    if (!this.supabase) return;
+    if (!this.supabase || this.isInitialCloudSyncing) return;
     const orgCode = this.state.org?.code || 'EETEXM';
     await this.supabase.from('eet_workspace_state').upsert({
       org_code: orgCode,
@@ -237,7 +268,7 @@ const Store = {
   addTrip(trip) {
     this.state.trips.unshift(trip);
     this.save();
-    if (this.supabase) {
+    if (this.supabase && !this.isInitialCloudSyncing) {
       this.supabase.from('eet_trips').upsert({
         id: trip.id,
         org_code: 'EETEXM',
@@ -264,7 +295,7 @@ const Store = {
     if (idx !== -1) {
       this.state.trips[idx] = { ...this.state.trips[idx], ...patch };
       this.save();
-      if (this.supabase) {
+      if (this.supabase && !this.isInitialCloudSyncing) {
         const t = this.state.trips[idx];
         this.supabase.from('eet_trips').upsert({
           id: t.id,
@@ -290,7 +321,7 @@ const Store = {
 };
 
 /* ==========================================================================
-   Shell UI Wiring (Theme, Dropdowns, Global Search, Notification Popover)
+   Shell UI Wiring (Theme, Dropdowns, Mobile Drawer, Global Search, Notifs)
    ========================================================================== */
 document.addEventListener('DOMContentLoaded', () => {
   Store.init();
@@ -299,7 +330,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('themeToggle')?.addEventListener('click', () => Store.toggleTheme());
 
   // 2. Top Dropdown Menus & Mobile Drawer
+  const primaryNav = document.getElementById('primaryNav');
   const navDropdowns = document.querySelectorAll('.nav-dropdown');
+
   navDropdowns.forEach(drop => {
     const btn = drop.querySelector('.nav-btn');
     btn?.addEventListener('click', (e) => {
@@ -310,15 +343,26 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Close mobile nav & dropdowns automatically whenever any route is chosen
+  document.querySelectorAll('[data-route]').forEach(routeEl => {
+    routeEl.addEventListener('click', () => {
+      primaryNav?.classList.remove('mobile-open');
+      navDropdowns.forEach(d => d.classList.remove('open'));
+    });
+  });
+
   document.getElementById('mobileMenuBtn')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    document.getElementById('primaryNav')?.classList.toggle('mobile-open');
+    primaryNav?.classList.toggle('mobile-open');
   });
 
   document.addEventListener('click', () => {
     navDropdowns.forEach(d => d.classList.remove('open'));
+    primaryNav?.classList.remove('mobile-open');
     document.getElementById('globalSearchResults')?.classList.add('hidden');
   });
+
+  primaryNav?.addEventListener('click', (e) => e.stopPropagation());
 
   // 3. Notification Popover Logic
   const bellBtn = document.getElementById('notifBellBtn');
