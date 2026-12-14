@@ -22,15 +22,22 @@ const ServicesView = {
     if (!Store.state.services) Store.state.services = {};
     Store.state.services.hotels = Store.state.services.hotels || [];
     Store.state.services.hotelPrices = Store.state.services.hotelPrices || [
-      { id: 'hp1', hotelId: 'h1', hotelName: 'Zone Connect By The Park Katra', roomType: 'Standard Room', meal: 'CP', validFrom: '2026-10-01', validTo: '2027-03-31', netRate: 3800 },
-      { id: 'hp2', hotelId: 'h2', hotelName: 'Grand Salween Pahalgam', roomType: 'Family Room', meal: 'MAP', validFrom: '2026-11-01', validTo: '2027-04-15', netRate: 6400 }
+      { id: 'hp1', hotelId: 'h1', hotelName: 'Zone Connect By The Park Katra', roomType: 'Standard Room', meal: 'CP', validFrom: '2026-10-01', validTo: '2027-03-31', netRate: 3800, markupPercent: 15 },
+      { id: 'hp2', hotelId: 'h2', hotelName: 'Grand Salween Pahalgam', roomType: 'Family Room', meal: 'MAP', validFrom: '2026-11-01', validTo: '2027-04-15', netRate: 6400, markupPercent: 15 }
     ];
     Store.state.services.transport = Store.state.services.transport || [];
     Store.state.services.activities = Store.state.services.activities || [
-      { id: 'a1', name: '1 Day 1 Park Access (Universal / Theme Park)', ticketType: 'Include', validTo: '2027-06-30', netRate: 6200 },
-      { id: 'a2', name: 'Adventure Cove Waterpark', ticketType: 'Attraction Entry', validTo: '2027-06-30', netRate: 2850 }
+      { id: 'a1', name: '1 Day 1 Park Access (Universal / Theme Park)', ticketType: 'Include', validTo: '2027-06-30', netRate: 6200, markupPercent: 12 },
+      { id: 'a2', name: 'Adventure Cove Waterpark', ticketType: 'Attraction Entry', validTo: '2027-06-30', netRate: 2850, markupPercent: 12 }
     ];
     Store.state.services.visas = Store.state.services.visas || [];
+
+    // Ensure existing records have a default markupPercent
+    ['hotelPrices', 'transport', 'activities', 'visas'].forEach(key => {
+      (Store.state.services[key] || []).forEach(item => {
+        if (item.markupPercent === undefined) item.markupPercent = 15;
+      });
+    });
     Store.save();
   },
 
@@ -66,6 +73,7 @@ const ServicesView = {
   },
 
   render() {
+    Store.activeViewName = 'services';
     const main = document.getElementById('app-main');
     if (!main) return;
 
@@ -74,7 +82,6 @@ const ServicesView = {
     main.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:16px;">
         
-        <!-- Header -->
         <div class="shell-header">
           <div>
             <span class="status-pill info">Contract Drive & Mastersheet • ${Store.state.org.code}</span>
@@ -87,7 +94,6 @@ const ServicesView = {
           </div>
         </div>
 
-        <!-- Sub-Module Tabs & Search -->
         <div class="glass-card" style="padding:12px 16px;">
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;" id="serviceSubTabs">
             ${this.tabs.map(t => `
@@ -103,7 +109,6 @@ const ServicesView = {
           </div>
         </div>
 
-        <!-- Table Content -->
         <section class="glass-card" style="padding:0;overflow:hidden;">
           <div style="overflow-x:auto;">
             ${this.renderActiveTable()}
@@ -113,7 +118,6 @@ const ServicesView = {
       </div>
     `;
 
-    // Bind Tabs
     main.querySelectorAll('#serviceSubTabs .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.activeTab = btn.dataset.stab;
@@ -122,7 +126,6 @@ const ServicesView = {
       });
     });
 
-    // Bind Search
     const searchEl = document.getElementById('servicesSearchInput');
     searchEl?.addEventListener('input', (e) => {
       this.searchQuery = e.target.value;
@@ -134,9 +137,21 @@ const ServicesView = {
       }
     });
 
-    // Bind Primary Add Button
     document.getElementById('servicePrimaryActionBtn')?.addEventListener('click', () => {
       this.openServiceModal();
+    });
+
+    // Inline Default Markup % editor on Mastersheet rows
+    main.querySelectorAll('[data-srv-markup]').forEach(inp => {
+      inp.addEventListener('change', (e) => {
+        const [col, id] = inp.dataset.srvMarkup.split(':');
+        const list = Store.state.services[col] || [];
+        const target = list.find(x => x.id === id);
+        if (target) {
+          target.markupPercent = Math.max(0, Number(e.target.value || 0));
+          Store.save();
+        }
+      });
     });
   },
 
@@ -191,7 +206,8 @@ const ServicesView = {
               <th style="padding:12px 14px;">Room Category</th>
               <th style="padding:12px 14px;">Meal Plan</th>
               <th style="padding:12px 14px;">Season Validity</th>
-              <th style="padding:12px 16px;text-align:right;">Net Room Rate / Night</th>
+              <th style="padding:12px 14px;text-align:right;">Net Rate / Night</th>
+              <th style="padding:12px 16px;text-align:right;">Default Markup %</th>
             </tr>
           </thead>
           <tbody>
@@ -201,9 +217,12 @@ const ServicesView = {
                 <td style="padding:13px 14px;">${hp.roomType}</td>
                 <td style="padding:13px 14px;"><span class="status-pill warning">${hp.meal}</span></td>
                 <td style="padding:13px 14px;" class="muted-text">${hp.validFrom} → ${hp.validTo}</td>
-                <td style="padding:13px 16px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(hp.netRate)}</td>
+                <td style="padding:13px 14px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(hp.netRate)}</td>
+                <td style="padding:13px 16px;text-align:right;">
+                  <input type="number" step="0.5" min="0" data-srv-markup="hotelPrices:${hp.id}" value="${hp.markupPercent ?? 15}" style="width:74px;padding:4px 8px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);text-align:right;font-weight:600;" /> %
+                </td>
               </tr>
-            `).join('') || `<tr><td colspan="5" style="padding:24px;text-align:center;" class="muted-text">No hotel room rates uploaded yet.</td></tr>`}
+            `).join('') || `<tr><td colspan="6" style="padding:24px;text-align:center;" class="muted-text">No hotel room rates uploaded yet.</td></tr>`}
           </tbody>
         </table>
       `;
@@ -220,8 +239,8 @@ const ServicesView = {
               <th style="padding:12px 16px;">From → To</th>
               <th style="padding:12px 14px;">Service / Route</th>
               <th style="padding:12px 14px;">Cab Type</th>
-              <th style="padding:12px 14px;">Rate Validity</th>
-              <th style="padding:12px 16px;text-align:right;">Net Rate</th>
+              <th style="padding:12px 14px;text-align:right;">Net Rate</th>
+              <th style="padding:12px 16px;text-align:right;">Default Markup %</th>
             </tr>
           </thead>
           <tbody>
@@ -230,8 +249,10 @@ const ServicesView = {
                 <td style="padding:13px 16px;font-weight:600;">${tr.from} → ${tr.to}</td>
                 <td style="padding:13px 14px;">${tr.service}</td>
                 <td style="padding:13px 14px;"><span class="status-pill info">${tr.cab || 'Innova Crysta'}</span></td>
-                <td style="padding:13px 14px;" class="muted-text">${tr.validTo || '31 Mar, 2027'}</td>
-                <td style="padding:13px 16px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(tr.rate)}</td>
+                <td style="padding:13px 14px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(tr.rate)}</td>
+                <td style="padding:13px 16px;text-align:right;">
+                  <input type="number" step="0.5" min="0" data-srv-markup="transport:${tr.id}" value="${tr.markupPercent ?? 15}" style="width:74px;padding:4px 8px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);text-align:right;font-weight:600;" /> %
+                </td>
               </tr>
             `).join('') || `<tr><td colspan="5" style="padding:24px;text-align:center;" class="muted-text">No transport services found.</td></tr>`}
           </tbody>
@@ -249,8 +270,8 @@ const ServicesView = {
             <tr style="border-bottom:1px solid var(--hairline);color:var(--text-muted);font-size:12px;background:rgba(120,120,128,0.05);">
               <th style="padding:12px 16px;">Activity Name</th>
               <th style="padding:12px 14px;">Ticket / Package</th>
-              <th style="padding:12px 14px;">Rate Validity</th>
-              <th style="padding:12px 16px;text-align:right;">Net Per-Pax Rate</th>
+              <th style="padding:12px 14px;text-align:right;">Net Per-Pax Rate</th>
+              <th style="padding:12px 16px;text-align:right;">Default Markup %</th>
             </tr>
           </thead>
           <tbody>
@@ -258,8 +279,10 @@ const ServicesView = {
               <tr style="border-bottom:1px solid var(--hairline);">
                 <td style="padding:13px 16px;font-weight:600;">${ac.name}</td>
                 <td style="padding:13px 14px;"><span class="status-pill warning">${ac.ticketType}</span></td>
-                <td style="padding:13px 14px;" class="muted-text">${ac.validTo || '30 Jun, 2027'}</td>
-                <td style="padding:13px 16px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(ac.netRate)}</td>
+                <td style="padding:13px 14px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(ac.netRate)}</td>
+                <td style="padding:13px 16px;text-align:right;">
+                  <input type="number" step="0.5" min="0" data-srv-markup="activities:${ac.id}" value="${ac.markupPercent ?? 15}" style="width:74px;padding:4px 8px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);text-align:right;font-weight:600;" /> %
+                </td>
               </tr>
             `).join('') || `<tr><td colspan="4" style="padding:24px;text-align:center;" class="muted-text">No travel activities found.</td></tr>`}
           </tbody>
@@ -267,7 +290,6 @@ const ServicesView = {
       `;
     }
 
-    // Visas Tab
     const visaRows = srv.visas.filter(v =>
       !q || v.country.toLowerCase().includes(q) || v.name.toLowerCase().includes(q) || v.type.toLowerCase().includes(q)
     );
@@ -278,8 +300,8 @@ const ServicesView = {
             <th style="padding:12px 16px;">Country</th>
             <th style="padding:12px 14px;">Visa</th>
             <th style="padding:12px 14px;">Visa Type</th>
-            <th style="padding:12px 14px;">Valid Until</th>
-            <th style="padding:12px 16px;text-align:right;">Fee / Rate</th>
+            <th style="padding:12px 14px;text-align:right;">Fee / Rate</th>
+            <th style="padding:12px 16px;text-align:right;">Default Markup %</th>
           </tr>
         </thead>
         <tbody>
@@ -288,8 +310,10 @@ const ServicesView = {
               <td style="padding:13px 16px;font-weight:600;">${v.country}</td>
               <td style="padding:13px 14px;">${v.name}</td>
               <td style="padding:13px 14px;"><span class="status-pill info">${v.type}</span></td>
-              <td style="padding:13px 14px;" class="muted-text">${v.validTo || '31 Mar, 2027'}</td>
-              <td style="padding:13px 16px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(v.rate)}</td>
+              <td style="padding:13px 14px;text-align:right;font-weight:700;color:var(--success);">${this.formatINR(v.rate)}</td>
+              <td style="padding:13px 16px;text-align:right;">
+                <input type="number" step="0.5" min="0" data-srv-markup="visas:${v.id}" value="${v.markupPercent ?? 15}" style="width:74px;padding:4px 8px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);text-align:right;font-weight:600;" /> %
+              </td>
             </tr>
           `).join('') || `<tr><td colspan="5" style="padding:24px;text-align:center;" class="muted-text">No visa entries found.</td></tr>`}
         </tbody>
@@ -320,6 +344,7 @@ const ServicesView = {
       const fd = new FormData(e.target);
       const srv = Store.state.services;
       const uid = 'srv_' + Date.now();
+      const markupPercent = Number(fd.get('markupPercent') ?? 15);
 
       if (this.activeTab === 'hotels') {
         srv.hotels.unshift({
@@ -340,7 +365,8 @@ const ServicesView = {
           meal: fd.get('meal').toString(),
           validFrom: fd.get('validFrom').toString(),
           validTo: fd.get('validTo').toString(),
-          netRate: Number(fd.get('netRate') || 0)
+          netRate: Number(fd.get('netRate') || 0),
+          markupPercent
         });
       } else if (this.activeTab === 'transport' || this.activeTab === 'transport-prices') {
         srv.transport.unshift({
@@ -350,7 +376,8 @@ const ServicesView = {
           service: fd.get('service').toString().trim(),
           cab: fd.get('cab').toString().trim(),
           validTo: fd.get('validTo').toString() || '2027-03-31',
-          rate: Number(fd.get('rate') || 0)
+          rate: Number(fd.get('rate') || 0),
+          markupPercent
         });
       } else if (this.activeTab === 'activities' || this.activeTab === 'activity-prices') {
         srv.activities.unshift({
@@ -358,7 +385,8 @@ const ServicesView = {
           name: fd.get('name').toString().trim(),
           ticketType: fd.get('ticketType').toString(),
           validTo: fd.get('validTo').toString() || '2027-06-30',
-          netRate: Number(fd.get('netRate') || 0)
+          netRate: Number(fd.get('netRate') || 0),
+          markupPercent
         });
       } else {
         srv.visas.unshift({
@@ -367,7 +395,8 @@ const ServicesView = {
           name: fd.get('name').toString().trim(),
           type: fd.get('type').toString().trim(),
           validTo: fd.get('validTo').toString() || '2027-03-31',
-          rate: Number(fd.get('rate') || 0)
+          rate: Number(fd.get('rate') || 0),
+          markupPercent
         });
       }
 
@@ -411,7 +440,10 @@ const ServicesView = {
           <input name="validFrom" type="date" required style="${inputStyle}" />
           <input name="validTo" type="date" required style="${inputStyle}" />
         </div>
-        <input name="netRate" type="number" required placeholder="Net Rate per Night (INR)" style="${inputStyle}" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <input name="netRate" type="number" required placeholder="Net Rate / Night (INR)" style="${inputStyle}" />
+          <input name="markupPercent" type="number" step="0.5" value="15" placeholder="Default Markup %" style="${inputStyle}" />
+        </div>
         <button type="submit" class="nav-btn active" style="background:var(--accent);color:#fff;justify-content:center;padding:10px;font-weight:600;">Save Room Price</button>
       `;
     } else if (this.activeTab === 'transport' || this.activeTab === 'transport-prices') {
@@ -425,7 +457,10 @@ const ServicesView = {
           <input name="cab" required placeholder="Cab Type (Innova Crysta)" style="${inputStyle}" />
           <input name="rate" type="number" required placeholder="Net Rate (INR)" style="${inputStyle}" />
         </div>
-        <input name="validTo" type="date" style="${inputStyle}" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <input name="markupPercent" type="number" step="0.5" value="15" placeholder="Default Markup %" style="${inputStyle}" />
+          <input name="validTo" type="date" style="${inputStyle}" />
+        </div>
         <button type="submit" class="nav-btn active" style="background:var(--accent);color:#fff;justify-content:center;padding:10px;font-weight:600;">Save Transport Rate</button>
       `;
     } else if (this.activeTab === 'activities' || this.activeTab === 'activity-prices') {
@@ -438,7 +473,7 @@ const ServicesView = {
         </select>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <input name="netRate" type="number" required placeholder="Net Rate (INR)" style="${inputStyle}" />
-          <input name="validTo" type="date" style="${inputStyle}" />
+          <input name="markupPercent" type="number" step="0.5" value="15" placeholder="Default Markup %" style="${inputStyle}" />
         </div>
         <button type="submit" class="nav-btn active" style="background:var(--accent);color:#fff;justify-content:center;padding:10px;font-weight:600;">Save Activity</button>
       `;
@@ -450,9 +485,12 @@ const ServicesView = {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <input name="type" required placeholder="Type (Tourist / Business)" style="${inputStyle}" />
-          <input name="rate" type="number" required placeholder="Rate (INR)" style="${inputStyle}" />
+          <input name="rate" type="number" required placeholder="Net Rate (INR)" style="${inputStyle}" />
         </div>
-        <input name="validTo" type="date" style="${inputStyle}" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <input name="markupPercent" type="number" step="0.5" value="15" placeholder="Default Markup %" style="${inputStyle}" />
+          <input name="validTo" type="date" style="${inputStyle}" />
+        </div>
         <button type="submit" class="nav-btn active" style="background:var(--accent);color:#fff;justify-content:center;padding:10px;font-weight:600;">Save Visa</button>
       `;
     }

@@ -8,6 +8,7 @@ const QuotationsView = {
   init() {
     this.ensureQuotationsStore();
     this.injectPrintStyles();
+    this.injectCustomServiceModal();
     this.bindTripClicks();
   },
 
@@ -82,21 +83,25 @@ const QuotationsView = {
     const defaultItems = [];
 
     if (srv.hotelPrices && srv.hotelPrices[0]) {
+      const h = srv.hotelPrices[0];
       defaultItems.push({
         type: 'Hotel',
-        title: `${srv.hotelPrices[0].hotelName} (${srv.hotelPrices[0].roomType} • ${srv.hotelPrices[0].meal})`,
+        title: `${h.hotelName} (${h.roomType} • ${h.meal})`,
         qty: trip.nights || 3,
         unitLabel: 'Nights',
-        netCost: Number(srv.hotelPrices[0].netRate || 4000)
+        netCost: Number(h.netRate || 4000),
+        markupPercent: Number(h.markupPercent ?? 15)
       });
     }
     if (srv.transport && srv.transport[0]) {
+      const t = srv.transport[0];
       defaultItems.push({
         type: 'Transport',
-        title: `${srv.transport[0].from} → ${srv.transport[0].to} (${srv.transport[0].cab})`,
+        title: `${t.from} → ${t.to} (${t.cab})`,
         qty: 1,
         unitLabel: 'Vehicle',
-        netCost: Number(srv.transport[0].rate || 6500)
+        netCost: Number(t.rate || 6500),
+        markupPercent: Number(t.markupPercent ?? 15)
       });
     }
 
@@ -110,8 +115,7 @@ const QuotationsView = {
       title: `${trip.destination} ${trip.nights}N/${(trip.nights || 0) + 1}D Custom Itinerary`,
       currency: 'INR',
       fxRate: 1,
-      markupPercent: 15,
-      gstPercent: 5,
+      gstPercent: 18, // GST applied on Markup/Service Margin
       tcsPercent: 0,
       inclusions: defaultInc,
       exclusions: defaultExc,
@@ -131,10 +135,20 @@ const QuotationsView = {
 
   calculateTotals(trip) {
     const d = this.draft;
-    const netTotalINR = d.items.reduce((sum, it) => sum + (Number(it.netCost || 0) * Number(it.qty || 1)), 0);
-    const markupINR = netTotalINR * (Number(d.markupPercent || 0) / 100);
+    let netTotalINR = 0;
+    let markupINR = 0;
+
+    d.items.forEach(it => {
+      const lineNet = Number(it.netCost || 0) * Number(it.qty || 1);
+      const lineMarkupPct = Number(it.markupPercent ?? 15);
+      netTotalINR += lineNet;
+      markupINR += lineNet * (lineMarkupPct / 100);
+    });
+
     const sellBeforeTaxINR = netTotalINR + markupINR;
-    const gstINR = sellBeforeTaxINR * (Number(d.gstPercent || 0) / 100);
+    // GST applies ONLY on the Markup (Service Fee / Margin)
+    const gstINR = markupINR * (Number(d.gstPercent || 0) / 100);
+    // TCS applies on total package value when applicable
     const tcsINR = (sellBeforeTaxINR + gstINR) * (Number(d.tcsPercent || 0) / 100);
     const grandTotalINR = sellBeforeTaxINR + gstINR + tcsINR;
 
@@ -148,6 +162,7 @@ const QuotationsView = {
   },
 
   render() {
+    Store.activeViewName = 'quotations';
     const main = document.getElementById('app-main');
     const trip = Store.getTrips().find(t => t.id === this.currentTripId);
     if (!main || !trip) return;
@@ -196,69 +211,79 @@ const QuotationsView = {
                 <input type="text" id="quoteTitleInput" value="${this.draft.title}" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
               </div>
 
-              <!-- Quick Pull from Contract Drive -->
+              <!-- Quick Pull from Contract Drive + Custom Service Modal Trigger -->
               <div style="padding:10px;border-radius:12px;background:rgba(120,120,128,0.06);border:1px solid var(--hairline);">
-                <div class="muted-text" style="font-size:11.5px;font-weight:600;margin-bottom:6px;">+ Quick Pull from Contract Drive (Services)</div>
+                <div class="muted-text" style="font-size:11.5px;font-weight:600;margin-bottom:6px;">+ Pull from Contract Drive or Add New / Customer-Only Service</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <select id="mastersheetPicker" style="flex:1;min-width:190px;padding:7px 10px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);font-family:inherit;font-size:12.5px;">
+                  <select id="mastersheetPicker" style="flex:1;min-width:180px;padding:7px 10px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-elevated);color:var(--text-primary);font-family:inherit;font-size:12.5px;">
                     <optgroup label="Hotel Room Rates">
-                      ${(srv.hotelPrices || []).map((h, i) => `<option value="hp:${i}">${h.hotelName} - ${h.roomType} (${h.meal})${restricted ? '' : ' @ INR ' + h.netRate}</option>`).join('')}
+                      ${(srv.hotelPrices || []).map((h, i) => `<option value="hp:${i}">${h.hotelName} - ${h.roomType} (${h.meal})${restricted ? '' : ` @ INR ${h.netRate} (+${h.markupPercent ?? 15}%)`}</option>`).join('')}
                     </optgroup>
                     <optgroup label="Transport Services">
-                      ${(srv.transport || []).map((t, i) => `<option value="tr:${i}">${t.from} → ${t.to} (${t.cab})${restricted ? '' : ' @ INR ' + t.rate}</option>`).join('')}
+                      ${(srv.transport || []).map((t, i) => `<option value="tr:${i}">${t.from} → ${t.to} (${t.cab})${restricted ? '' : ` @ INR ${t.rate} (+${t.markupPercent ?? 15}%)`}</option>`).join('')}
                     </optgroup>
                     <optgroup label="Travel Activities">
-                      ${(srv.activities || []).map((a, i) => `<option value="ac:${i}">${a.name}${restricted ? '' : ' @ INR ' + a.netRate}</option>`).join('')}
+                      ${(srv.activities || []).map((a, i) => `<option value="ac:${i}">${a.name}${restricted ? '' : ` @ INR ${a.netRate} (+${a.markupPercent ?? 15}%)`}</option>`).join('')}
                     </optgroup>
                     <optgroup label="Visas">
-                      ${(srv.visas || []).map((v, i) => `<option value="vs:${i}">${v.country} - ${v.type}${restricted ? '' : ' @ INR ' + v.rate}</option>`).join('')}
+                      ${(srv.visas || []).map((v, i) => `<option value="vs:${i}">${v.country} - ${v.type}${restricted ? '' : ` @ INR ${v.rate} (+${v.markupPercent ?? 15}%)`}</option>`).join('')}
                     </optgroup>
                   </select>
                   <button type="button" class="nav-btn active" id="addSelectedServiceBtn" style="background:var(--accent);color:#fff;padding:7px 12px;font-size:12.5px;">+ Add</button>
-                  <button type="button" class="seg-btn active" id="addCustomLineBtn" style="flex:none;padding:7px 10px;font-size:12px;">+ Custom</button>
+                  <button type="button" class="seg-btn active" id="openCustomServiceModalBtn" style="flex:none;padding:7px 11px;font-size:12px;">+ Custom / New</button>
                 </div>
               </div>
 
-              <!-- Line Items Table -->
+              <!-- Line Items Table (With Per-Service Markup %) -->
               <div style="display:flex;flex-direction:column;gap:8px;">
                 ${this.draft.items.map((item, idx) => `
-                  <div style="padding:10px;border-radius:12px;background:var(--glass-elevated);border:1px solid var(--hairline);display:grid;grid-template-columns:1fr 64px ${restricted ? '28px' : '96px 28px'};gap:6px;align-items:center;">
+                  <div style="padding:10px;border-radius:12px;background:var(--glass-elevated);border:1px solid var(--hairline);display:grid;grid-template-columns:1fr 56px ${restricted ? '66px 26px' : '86px 66px 26px'};gap:6px;align-items:center;">
                     <div>
-                      <span class="status-pill info" style="font-size:9.5px;padding:1px 6px;">${item.type}</span>
+                      <div style="display:flex;align-items:center;gap:4px;">
+                        <span class="status-pill info" style="font-size:9.5px;padding:1px 6px;">${item.type}</span>
+                        ${item.customerOnly ? `<span class="status-pill warning" style="font-size:9px;padding:1px 5px;">Customer Only</span>` : ''}
+                      </div>
                       <input type="text" data-item-title="${idx}" value="${item.title}" style="width:100%;margin-top:3px;border:none;background:transparent;color:var(--text-primary);font-weight:600;font-size:12.5px;outline:none;" />
                     </div>
                     <div>
                       <div class="muted-text" style="font-size:10px;">Qty</div>
-                      <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" style="width:100%;padding:4px 6px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
+                      <input type="number" min="1" data-item-qty="${idx}" value="${item.qty}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
                     </div>
                     ${restricted ? '' : `
                       <div>
                         <div class="muted-text" style="font-size:10px;">Net (INR)</div>
-                        <input type="number" min="0" data-item-cost="${idx}" value="${item.netCost}" style="width:100%;padding:4px 6px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
+                        <input type="number" min="0" data-item-cost="${idx}" value="${item.netCost}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
                       </div>
                     `}
+                    <div>
+                      <div class="muted-text" style="font-size:10px;">Markup %</div>
+                      <input type="number" min="0" step="0.5" data-item-markup="${idx}" value="${item.markupPercent ?? 15}" style="width:100%;padding:4px 5px;border-radius:8px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--accent);font-weight:700;font-size:12px;" />
+                    </div>
                     <button type="button" data-remove-item="${idx}" style="border:none;background:none;color:var(--danger);cursor:pointer;font-size:14px;" title="Remove">✕</button>
                   </div>
-                `).join('') || `<div class="muted-text" style="text-align:center;padding:12px;">No services added yet. Pick from Contract Drive above.</div>`}
+                `).join('') || `<div class="muted-text" style="text-align:center;padding:12px;">No services added yet. Pull from Contract Drive or click <strong>+ Custom / New</strong>.</div>`}
               </div>
 
-              <!-- Markup, Currency & Tax Controls -->
+              <!-- Bulk Markup Override, GST (On Markup Only), TCS & Currency -->
               <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
                 <div>
-                  <label class="muted-text" style="font-size:11px;display:block;">Markup %</label>
-                  <input type="number" id="quoteMarkupInput" min="0" step="0.5" value="${this.draft.markupPercent}" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);" />
+                  <label class="muted-text" style="font-size:11px;display:block;">Set All Markup %</label>
+                  <div style="display:flex;gap:4px;">
+                    <input type="number" id="bulkMarkupInput" min="0" step="0.5" placeholder="15" style="width:100%;padding:7px 6px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;" />
+                    <button type="button" id="applyBulkMarkupBtn" class="seg-btn active" style="flex:none;padding:0 8px;font-size:11px;" title="Apply to all rows">Set</button>
+                  </div>
                 </div>
                 <div>
-                  <label class="muted-text" style="font-size:11px;display:block;">GST %</label>
-                  <select id="quoteGstInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);">
+                  <label class="muted-text" style="font-size:11px;display:block;">GST on Markup</label>
+                  <select id="quoteGstInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;">
                     <option value="0" ${this.draft.gstPercent === 0 ? 'selected' : ''}>0%</option>
-                    <option value="5" ${this.draft.gstPercent === 5 ? 'selected' : ''}>5% (Tour)</option>
-                    <option value="18" ${this.draft.gstPercent === 18 ? 'selected' : ''}>18%</option>
+                    <option value="5" ${this.draft.gstPercent === 5 ? 'selected' : ''}>5% (on Margin)</option>
+                    <option value="18" ${this.draft.gstPercent === 18 ? 'selected' : ''}>18% (on Margin)</option>
                   </select>
                 </div>
                 <div>
                   <label class="muted-text" style="font-size:11px;display:block;">TCS %</label>
-                  <select id="quoteTcsInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);">
+                  <select id="quoteTcsInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;">
                     <option value="0" ${this.draft.tcsPercent === 0 ? 'selected' : ''}>0% (Dom)</option>
                     <option value="5" ${this.draft.tcsPercent === 5 ? 'selected' : ''}>5% (Intl)</option>
                     <option value="20" ${this.draft.tcsPercent === 20 ? 'selected' : ''}>20%</option>
@@ -266,7 +291,7 @@ const QuotationsView = {
                 </div>
                 <div>
                   <label class="muted-text" style="font-size:11px;display:block;">Currency</label>
-                  <select id="quoteCurrencyInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);">
+                  <select id="quoteCurrencyInput" style="width:100%;padding:7px;border-radius:10px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-size:12px;">
                     ${['INR', 'USD', 'AED', 'SGD', 'THB'].map(c => `<option value="${c}" ${this.draft.currency === c ? 'selected' : ''}>${c}</option>`).join('')}
                   </select>
                 </div>
@@ -279,15 +304,16 @@ const QuotationsView = {
                 </div>
               ` : ''}
 
-              <!-- Internal Margin Summary (Completely omitted for Sales Person role) -->
+              <!-- Internal Margin & GST-on-Markup Summary (Omitted for Sales Person) -->
               ${restricted ? `
                 <div class="mini-pill-stat muted-text" style="font-size:12px;">
                   🔒 Supplier net rates & profit margins are hidden for <strong>Sales Person</strong> role.
                 </div>
               ` : `
-                <div class="mini-pill-stat" style="display:flex;justify-content:space-between;align-items:center;">
-                  <span>Internal Net: <strong>INR ${totals.netTotalINR.toLocaleString('en-IN')}</strong></span>
-                  <span style="color:var(--success);font-weight:700;">Profit Margin: +INR ${Math.round(totals.markupINR).toLocaleString('en-IN')}</span>
+                <div class="mini-pill-stat" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;">
+                  <span>Net: <strong>INR ${totals.netTotalINR.toLocaleString('en-IN')}</strong></span>
+                  <span style="color:var(--success);font-weight:700;">Markup: +INR ${Math.round(totals.markupINR).toLocaleString('en-IN')}</span>
+                  <span>GST (${this.draft.gstPercent}% on Markup): <strong>INR ${Math.round(totals.gstINR).toLocaleString('en-IN')}</strong></span>
                 </div>
               `}
 
@@ -312,7 +338,7 @@ const QuotationsView = {
                 </div>
               </div>
 
-              <!-- Proposal Sheet (Isolated cleanly during Print/PDF) -->
+              <!-- Proposal Sheet -->
               <div id="proposalSheetOnly" style="padding:18px;border-radius:16px;background:var(--glass-elevated);border:1px solid var(--hairline);display:flex;flex-direction:column;gap:12px;">
                 ${this.letterheadMode === 'branded' ? `
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--hairline);padding-bottom:12px;">
@@ -335,7 +361,7 @@ const QuotationsView = {
                   <div class="muted-text" style="font-size:12.5px;">Prepared for <strong>${trip.guest}</strong> • ${trip.startDate} • ${trip.nights}N • ${trip.adults} Adults${trip.children ? ', ' + trip.children + ' Children' : ''}</div>
                 </div>
 
-                <!-- Included Services List (Without Net Cost or Markup) -->
+                <!-- Included Services List -->
                 <div style="display:flex;flex-direction:column;gap:6px;">
                   <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:var(--text-muted);">Package Components</div>
                   ${this.draft.items.map(it => `
@@ -369,7 +395,7 @@ const QuotationsView = {
                     <div style="display:flex;justify-content:space-between;align-items:center;">
                       <div>
                         <div class="muted-text" style="font-size:12px;">Total Package Investment (All-Inclusive)</div>
-                        <div class="muted-text" style="font-size:11px;">Includes GST (${this.draft.gstPercent}%) & TCS (${this.draft.tcsPercent}%)</div>
+                        <div class="muted-text" style="font-size:11px;">Includes applicable service taxes</div>
                       </div>
                       <div style="font-size:22px;font-weight:800;color:var(--accent);">${this.formatMoney(totals.grandTotalINR, this.draft.currency, this.draft.fxRate)}</div>
                     </div>
@@ -384,7 +410,6 @@ const QuotationsView = {
                 </div>
               </div>
 
-              <!-- Saved Versions History -->
               ${savedQuotes.length ? `
                 <div>
                   <div class="muted-text" style="font-size:12px;font-weight:600;margin-bottom:6px;">Saved Quote Revisions</div>
@@ -422,7 +447,6 @@ const QuotationsView = {
         </section>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
-          <!-- Linked Follow-ups -->
           <section class="glass-card" style="display:flex;flex-direction:column;gap:10px;">
             <h2 style="font-size:16px;">Follow-ups & Tasks</h2>
             <form id="tripAddFollowupForm" style="display:flex;gap:6px;">
@@ -445,7 +469,6 @@ const QuotationsView = {
             `).join('') || `<div class="muted-text">No follow-ups logged for this trip yet.</div>`}
           </section>
 
-          <!-- Linked Confirmed Bookings -->
           <section class="glass-card" style="display:flex;flex-direction:column;gap:10px;">
             <h2 style="font-size:16px;">Confirmed Bookings (${tripBookings.length})</h2>
             ${tripBookings.map(b => `
@@ -457,11 +480,242 @@ const QuotationsView = {
                 <div style="font-weight:600;font-size:13px;margin-top:4px;">${b.serviceTitle}</div>
                 <div class="muted-text" style="font-size:11.5px;">${b.checkIn} → ${b.checkOut} • ${b.supplier}</div>
               </div>
-            `).join('') || `<div class="muted-text">No bookings converted yet. Use <strong>Bookings → Convert Trip</strong> once the quote is approved.</div>`}
+            `).join('') || `<div class="muted-text">No bookings converted yet.</div>`}
           </section>
         </div>
       </div>
     `;
+  },
+
+  injectCustomServiceModal() {
+    if (document.getElementById('quoteCustomServiceModal')) return;
+    const inputStyle = 'width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;font-size:13.5px;';
+
+    const div = document.createElement('div');
+    div.innerHTML = `
+      <div class="notif-backdrop hidden" id="quoteCustomBackdrop"></div>
+      <div class="glass-surface hidden" id="quoteCustomServiceModal" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(470px,calc(100vw - 24px));border-radius:20px;padding:22px;z-index:1060;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <div>
+            <span class="status-pill info">Add Service Line</span>
+            <h3 style="margin-top:3px;">New or Customer-Only Service</h3>
+          </div>
+          <button class="icon-pill" id="closeQuoteCustomBtn">✕</button>
+        </div>
+
+        <form id="quoteCustomServiceForm" style="display:flex;flex-direction:column;gap:11px;">
+          <div>
+            <label class="muted-text" style="font-size:11.5px;display:block;margin-bottom:4px;">Service Category *</label>
+            <select name="category" id="customSrvCatSelect" style="${inputStyle}">
+              <option value="Visa">Visa (Country & Visa Type)</option>
+              <option value="Flight">Flight / Air Ticket</option>
+              <option value="Rail">Rail / Train Ticket</option>
+              <option value="Hotel">Hotel / Stay</option>
+              <option value="Transport">Cab / Transport</option>
+              <option value="Activity">Sightseeing / Activity</option>
+              <option value="Custom">Other Custom Charge</option>
+            </select>
+          </div>
+
+          <div id="customSrvDynamicFields" style="display:flex;flex-direction:column;gap:10px;"></div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+            <div>
+              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Qty / Pax</label>
+              <input type="number" name="qty" min="1" value="1" required style="${inputStyle}" />
+            </div>
+            <div>
+              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Net Cost (INR) *</label>
+              <input type="number" name="netCost" min="0" required placeholder="4500" style="${inputStyle}" />
+            </div>
+            <div>
+              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Markup % *</label>
+              <input type="number" name="markupPercent" min="0" step="0.5" value="15" required style="${inputStyle}" />
+            </div>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:rgba(120,120,128,0.08);cursor:pointer;font-size:12.5px;">
+            <input type="checkbox" name="saveToMastersheet" id="saveToMastersheetCheck" />
+            <span>Also save this rate to <strong>Contract Drive (Services)</strong> for future quotes</span>
+          </label>
+
+          <button type="submit" class="nav-btn active" style="margin-top:4px;background:var(--accent);color:#fff;justify-content:center;padding:11px;font-weight:600;">
+            + Add Service to Quote
+          </button>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(div);
+
+    const catSel = document.getElementById('customSrvCatSelect');
+    const dynBox = document.getElementById('customSrvDynamicFields');
+
+    const renderDynamicInputs = () => {
+      const cat = catSel.value;
+      if (cat === 'Visa') {
+        dynBox.innerHTML = `
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div>
+              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Visa Country *</label>
+              <input type="text" name="country" required placeholder="e.g. Thailand / Schengen" style="${inputStyle}" />
+            </div>
+            <div>
+              <label class="muted-text" style="font-size:11px;display:block;margin-bottom:4px;">Visa Type *</label>
+              <input type="text" name="subType" required placeholder="e.g. Tourist Sticker / e-Visa" style="${inputStyle}" />
+            </div>
+          </div>
+        `;
+      } else if (cat === 'Transport') {
+        dynBox.innerHTML = `
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <input type="text" name="fromCity" required placeholder="From City (e.g. Bagdogra)" style="${inputStyle}" />
+            <input type="text" name="toCity" required placeholder="To City (e.g. Gangtok)" style="${inputStyle}" />
+          </div>
+          <input type="text" name="subType" required placeholder="Cab Type & Route (e.g. Innova Crysta Drop)" style="${inputStyle}" />
+        `;
+      } else if (cat === 'Hotel') {
+        dynBox.innerHTML = `
+          <input type="text" name="title" required placeholder="Hotel Name & City (e.g. Taj Palace New Delhi)" style="${inputStyle}" />
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <input type="text" name="roomType" required placeholder="Room Category (Deluxe)" style="${inputStyle}" />
+            <select name="meal" style="${inputStyle}">
+              <option value="CP">CP (Breakfast)</option>
+              <option value="MAP">MAP (B'fast + Dinner)</option>
+              <option value="AP">AP (All Meals)</option>
+              <option value="EP">EP (Room Only)</option>
+            </select>
+          </div>
+        `;
+      } else {
+        dynBox.innerHTML = `
+          <input type="text" name="title" required placeholder="${cat === 'Flight' ? 'Sector & Airline (e.g. PAT → DEL Indigo)' : cat === 'Rail' ? 'Train & Class (e.g. Rajdhani 2AC)' : 'Service Description *'}" style="${inputStyle}" />
+        `;
+      }
+    };
+
+    renderDynamicInputs();
+    catSel?.addEventListener('change', renderDynamicInputs);
+
+    const closeCustomModal = () => {
+      document.getElementById('quoteCustomBackdrop')?.classList.add('hidden');
+      document.getElementById('quoteCustomServiceModal')?.classList.add('hidden');
+    };
+
+    document.getElementById('quoteCustomBackdrop')?.addEventListener('click', closeCustomModal);
+    document.getElementById('closeQuoteCustomBtn')?.addEventListener('click', closeCustomModal);
+
+    document.getElementById('quoteCustomServiceForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!this.draft) return;
+
+      const fd = new FormData(e.target);
+      const cat = fd.get('category').toString();
+      const qty = Math.max(1, Number(fd.get('qty') || 1));
+      const netCost = Math.max(0, Number(fd.get('netCost') || 0));
+      const markupPercent = Math.max(0, Number(fd.get('markupPercent') ?? 15));
+      const saveToMastersheet = fd.get('saveToMastersheet') === 'on';
+
+      let builtTitle = '';
+      let unitLabel = 'Unit';
+
+      if (cat === 'Visa') {
+        const country = fd.get('country').toString().trim();
+        const subType = fd.get('subType').toString().trim();
+        builtTitle = `${country} — ${subType}`;
+        unitLabel = 'Pax';
+        if (saveToMastersheet) {
+          Store.state.services.visas.unshift({
+            id: 'vs_' + Date.now(),
+            country,
+            name: `${country} Visa`,
+            type: subType,
+            rate: netCost,
+            markupPercent
+          });
+        }
+      } else if (cat === 'Transport') {
+        const from = fd.get('fromCity').toString().trim();
+        const to = fd.get('toCity').toString().trim();
+        const subType = fd.get('subType').toString().trim();
+        builtTitle = `${from} → ${to} (${subType})`;
+        unitLabel = 'Vehicle';
+        if (saveToMastersheet) {
+          Store.state.services.transport.unshift({
+            id: 'tr_' + Date.now(),
+            from,
+            to,
+            service: subType,
+            cab: subType,
+            rate: netCost,
+            markupPercent
+          });
+        }
+      } else if (cat === 'Hotel') {
+        const hotelName = fd.get('title').toString().trim();
+        const roomType = fd.get('roomType').toString().trim();
+        const meal = fd.get('meal').toString();
+        builtTitle = `${hotelName} (${roomType} • ${meal})`;
+        unitLabel = 'Nights';
+        if (saveToMastersheet) {
+          Store.state.services.hotelPrices.unshift({
+            id: 'hp_' + Date.now(),
+            hotelName,
+            roomType,
+            meal,
+            validFrom: new Date().toISOString().slice(0, 10),
+            validTo: '2027-03-31',
+            netRate: netCost,
+            markupPercent
+          });
+        }
+      } else {
+        builtTitle = fd.get('title').toString().trim();
+        unitLabel = cat === 'Activity' ? 'Pax' : 'Ticket/Unit';
+        if (saveToMastersheet && cat === 'Activity') {
+          Store.state.services.activities.unshift({
+            id: 'ac_' + Date.now(),
+            name: builtTitle,
+            ticketType: 'Attraction Entry',
+            validTo: '2027-06-30',
+            netRate: netCost,
+            markupPercent
+          });
+        }
+      }
+
+      if (saveToMastersheet) Store.save();
+
+      this.draft.items.push({
+        type: cat,
+        title: builtTitle,
+        qty,
+        unitLabel,
+        netCost,
+        markupPercent,
+        customerOnly: !saveToMastersheet
+      });
+
+      e.target.reset();
+      renderDynamicInputs();
+      closeCustomModal();
+      this.render();
+    });
+  },
+
+  openCustomServiceModal() {
+    const trip = Store.getTrips().find(t => t.id === this.currentTripId);
+    const catSel = document.getElementById('customSrvCatSelect');
+    if (trip && catSel) {
+      const bType = (trip.bookingType || '').toLowerCase();
+      if (bType.includes('visa')) catSel.value = 'Visa';
+      else if (bType.includes('flight')) catSel.value = 'Flight';
+      else if (bType.includes('rail')) catSel.value = 'Rail';
+      else if (bType.includes('cab')) catSel.value = 'Transport';
+      else if (bType.includes('hotel')) catSel.value = 'Hotel';
+      catSel.dispatchEvent(new Event('change'));
+    }
+    document.getElementById('quoteCustomBackdrop')?.classList.remove('hidden');
+    document.getElementById('quoteCustomServiceModal')?.classList.remove('hidden');
   },
 
   bindWorkspaceEvents(trip, totals) {
@@ -514,23 +768,22 @@ const QuotationsView = {
 
       if (kind === 'hp' && srv.hotelPrices[idx]) {
         const h = srv.hotelPrices[idx];
-        this.draft.items.push({ type: 'Hotel', title: `${h.hotelName} (${h.roomType} • ${h.meal})`, qty: trip.nights || 1, unitLabel: 'Nights', netCost: Number(h.netRate) });
+        this.draft.items.push({ type: 'Hotel', title: `${h.hotelName} (${h.roomType} • ${h.meal})`, qty: trip.nights || 1, unitLabel: 'Nights', netCost: Number(h.netRate), markupPercent: Number(h.markupPercent ?? 15) });
       } else if (kind === 'tr' && srv.transport[idx]) {
         const t = srv.transport[idx];
-        this.draft.items.push({ type: 'Transport', title: `${t.from} → ${t.to} (${t.cab})`, qty: 1, unitLabel: 'Trip', netCost: Number(t.rate) });
+        this.draft.items.push({ type: 'Transport', title: `${t.from} → ${t.to} (${t.cab})`, qty: 1, unitLabel: 'Trip', netCost: Number(t.rate), markupPercent: Number(t.markupPercent ?? 15) });
       } else if (kind === 'ac' && srv.activities[idx]) {
         const a = srv.activities[idx];
-        this.draft.items.push({ type: 'Activity', title: a.name, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: Number(a.netRate) });
+        this.draft.items.push({ type: 'Activity', title: a.name, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: Number(a.netRate), markupPercent: Number(a.markupPercent ?? 15) });
       } else if (kind === 'vs' && srv.visas[idx]) {
         const v = srv.visas[idx];
-        this.draft.items.push({ type: 'Visa', title: `${v.country} (${v.type})`, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: Number(v.rate) });
+        this.draft.items.push({ type: 'Visa', title: `${v.country} (${v.type})`, qty: (trip.adults || 2) + (trip.children || 0), unitLabel: 'Pax', netCost: Number(v.rate), markupPercent: Number(v.markupPercent ?? 15) });
       }
       this.render();
     });
 
-    document.getElementById('addCustomLineBtn')?.addEventListener('click', () => {
-      this.draft.items.push({ type: 'Custom', title: 'Flight / Rail / Custom Component', qty: 1, unitLabel: 'Unit', netCost: 5000 });
-      this.render();
+    document.getElementById('openCustomServiceModalBtn')?.addEventListener('click', () => {
+      this.openCustomServiceModal();
     });
 
     document.querySelectorAll('[data-item-title]').forEach(inp => {
@@ -554,6 +807,13 @@ const QuotationsView = {
       });
     });
 
+    document.querySelectorAll('[data-item-markup]').forEach(inp => {
+      inp.addEventListener('change', (e) => {
+        this.draft.items[Number(inp.dataset.itemMarkup)].markupPercent = Math.max(0, Number(e.target.value || 0));
+        this.render();
+      });
+    });
+
     document.querySelectorAll('[data-remove-item]').forEach(btn => {
       btn.addEventListener('click', () => {
         this.draft.items.splice(Number(btn.dataset.removeItem), 1);
@@ -561,8 +821,11 @@ const QuotationsView = {
       });
     });
 
-    document.getElementById('quoteMarkupInput')?.addEventListener('change', (e) => {
-      this.draft.markupPercent = Number(e.target.value || 0);
+    document.getElementById('applyBulkMarkupBtn')?.addEventListener('click', () => {
+      const val = document.getElementById('bulkMarkupInput')?.value;
+      if (val === '' || val === null) return;
+      const pct = Math.max(0, Number(val));
+      this.draft.items.forEach(it => { it.markupPercent = pct; });
       this.render();
     });
 
