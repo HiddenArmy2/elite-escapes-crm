@@ -1,6 +1,8 @@
 const TripsView = {
   activeStatus: 'New Query',
   searchQuery: '',
+  selectedBookingTypes: ['Complete Package'],
+
   statuses: [
     'New Query',
     'In Progress',
@@ -11,6 +13,7 @@ const TripsView = {
     'Dropped',
     'All'
   ],
+
   bookingTypeOptions: [
     'Complete Package',
     'Hotel Only',
@@ -216,6 +219,47 @@ const TripsView = {
     document.getElementById('tripsAddNewBtn')?.addEventListener('click', () => this.openNewQueryDrawer());
   },
 
+  addBookingTypeService(value) {
+    if (!value) return;
+    if (value === 'Complete Package') {
+      // Complete Package stands alone; clear individual services
+      this.selectedBookingTypes = ['Complete Package'];
+    } else {
+      // Adding any individual service automatically removes Complete Package
+      this.selectedBookingTypes = this.selectedBookingTypes.filter(t => t !== 'Complete Package');
+      if (!this.selectedBookingTypes.includes(value)) {
+        this.selectedBookingTypes.push(value);
+      }
+    }
+    this.renderSelectedBookingTypes();
+  },
+
+  removeBookingTypeService(value) {
+    this.selectedBookingTypes = this.selectedBookingTypes.filter(t => t !== value);
+    this.renderSelectedBookingTypes();
+  },
+
+  renderSelectedBookingTypes() {
+    const container = document.getElementById('selectedServicesChips');
+    if (!container) return;
+
+    if (!this.selectedBookingTypes.length) {
+      container.innerHTML = `<span class="muted-text" style="font-size:12px;">No service selected yet — choose from the dropdown above and click <strong>+ Add Service</strong>.</span>`;
+      return;
+    }
+
+    container.innerHTML = this.selectedBookingTypes.map(bt => `
+      <span class="status-pill info" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;font-size:12.5px;">
+        <span>${bt}</span>
+        <button type="button" data-remove-bt="${bt}" style="border:none;background:none;color:inherit;font-weight:700;cursor:pointer;font-size:13px;line-height:1;" title="Remove ${bt}">✕</button>
+      </span>
+    `).join('');
+
+    container.querySelectorAll('[data-remove-bt]').forEach(btn => {
+      btn.addEventListener('click', () => this.removeBookingTypeService(btn.dataset.removeBt));
+    });
+  },
+
   injectDrawerHTML() {
     if (document.getElementById('newQueryDrawer')) return;
     const inputStyle = 'width:100%;padding:10px 13px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;font-size:14px;';
@@ -237,22 +281,20 @@ const TripsView = {
 
           <form id="newQueryForm" style="display:flex;flex-direction:column;gap:16px;">
             
-            <!-- Multi-Select Booking Types -->
+            <!-- Booking Type Dropdown + Add Service Button -->
             <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                <label class="muted-text" style="font-size:12.5px;font-weight:600;">Booking Type (Select one or multiple) *</label>
-                <span id="selectedTypesCount" class="status-pill info" style="font-size:11px;">1 Selected</span>
+              <label class="muted-text" style="font-size:12.5px;font-weight:600;display:block;margin-bottom:6px;">
+                Booking Type * <span style="font-weight:400;">(Select individual services one by one, or Complete Package)</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <select id="bookingTypeDropdown" style="${inputStyle};flex:1;min-width:220px;">
+                  ${this.bookingTypeOptions.map(opt => `<option value="${opt}">${opt}</option>`).join('')}
+                </select>
+                <button type="button" id="addBookingTypeBtn" class="nav-btn active" style="background:var(--accent);color:#fff;padding:10px 18px;font-weight:600;white-space:nowrap;">
+                  + Add Service
+                </button>
               </div>
-              <div id="multiBookingTypeGroup" style="display:flex;flex-wrap:wrap;gap:8px;">
-                ${this.bookingTypeOptions.map((opt, idx) => `
-                  <label style="cursor:pointer;user-select:none;">
-                    <input type="checkbox" name="bookingTypes" value="${opt}" ${idx === 0 ? 'checked' : ''} style="display:none;" />
-                    <span class="bt-chip ${idx === 0 ? 'active' : ''}" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--hairline);background:${idx === 0 ? 'var(--accent)' : 'var(--glass-bg)'};color:${idx === 0 ? '#fff' : 'var(--text-primary)'};transition:all 0.18s ease;">
-                      <span class="bt-check">${idx === 0 ? '✓' : '+'}</span> ${opt}
-                    </span>
-                  </label>
-                `).join('')}
-              </div>
+              <div id="selectedServicesChips" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;min-height:32px;align-items:center;"></div>
             </div>
 
             <!-- Row 1: Guest & Phone -->
@@ -345,30 +387,22 @@ const TripsView = {
     `;
     document.body.appendChild(wrapper);
 
-    // Multi-Select Booking Type Pill Toggle Wiring
-    const group = document.getElementById('multiBookingTypeGroup');
-    const syncChipsUI = () => {
-      const checkboxes = group.querySelectorAll('input[type="checkbox"]');
-      let checkedCount = 0;
-      checkboxes.forEach(cb => {
-        const chip = cb.parentElement.querySelector('.bt-chip');
-        const icon = chip.querySelector('.bt-check');
-        if (cb.checked) {
-          checkedCount++;
-          chip.style.background = 'var(--accent)';
-          chip.style.color = '#fff';
-          icon.textContent = '✓';
-        } else {
-          chip.style.background = 'var(--glass-bg)';
-          chip.style.color = 'var(--text-primary)';
-          icon.textContent = '+';
-        }
-      });
-      const badge = document.getElementById('selectedTypesCount');
-      if (badge) badge.textContent = `${checkedCount} Selected`;
-    };
+    this.renderSelectedBookingTypes();
 
-    group?.addEventListener('change', syncChipsUI);
+    const dropdown = document.getElementById('bookingTypeDropdown');
+    dropdown?.addEventListener('change', (e) => {
+      // Immediately reflect single selection if user hasn't explicitly built a custom list yet
+      const val = e.target.value;
+      if (val === 'Complete Package') {
+        this.addBookingTypeService('Complete Package');
+      } else if (this.selectedBookingTypes.length === 1 && this.selectedBookingTypes[0] === 'Complete Package') {
+        this.addBookingTypeService(val);
+      }
+    });
+
+    document.getElementById('addBookingTypeBtn')?.addEventListener('click', () => {
+      if (dropdown) this.addBookingTypeService(dropdown.value);
+    });
 
     document.getElementById('closeQueryDrawerBtn')?.addEventListener('click', () => this.closeNewQueryDrawer());
     document.getElementById('cancelQueryDrawerBtn')?.addEventListener('click', () => this.closeNewQueryDrawer());
@@ -381,24 +415,23 @@ const TripsView = {
 
     document.getElementById('newQueryForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      const fd = new FormData(e.target);
-      const selectedTypes = fd.getAll('bookingTypes').map(v => v.toString());
-
-      if (!selectedTypes.length) {
-        alert('Please select at least one Booking Type.');
+      if (!this.selectedBookingTypes.length) {
+        alert('Please add at least one Booking Type.');
         return;
       }
 
+      const fd = new FormData(e.target);
       const randomId = String(Math.floor(5100000 + Math.random() * 899999));
       const rawTags = (fd.get('tags') || '').toString().split(',').map(s => s.trim()).filter(Boolean);
+      const finalTypes = [...this.selectedBookingTypes];
 
       Store.addTrip({
         id: randomId,
         guest: fd.get('guest').toString().trim(),
         phone: fd.get('phone').toString().trim(),
         source: fd.get('source').toString(),
-        bookingType: selectedTypes.join(' + '),
-        bookingTypes: selectedTypes,
+        bookingType: finalTypes.join(' + '),
+        bookingTypes: finalTypes,
         destination: fd.get('destination').toString().trim(),
         startDate: fd.get('startDate').toString(),
         nights: Number(fd.get('nights') || 0),
@@ -414,10 +447,8 @@ const TripsView = {
       });
 
       e.target.reset();
-      // Reset default first pill checked
-      const cbs = group.querySelectorAll('input[type="checkbox"]');
-      cbs.forEach((cb, i) => { cb.checked = i === 0; });
-      syncChipsUI();
+      this.selectedBookingTypes = ['Complete Package'];
+      this.renderSelectedBookingTypes();
 
       this.closeNewQueryDrawer();
       this.activeStatus = 'New Query';
@@ -426,6 +457,10 @@ const TripsView = {
   },
 
   openNewQueryDrawer() {
+    this.selectedBookingTypes = ['Complete Package'];
+    const dropdown = document.getElementById('bookingTypeDropdown');
+    if (dropdown) dropdown.value = 'Complete Package';
+    this.renderSelectedBookingTypes();
     document.getElementById('queryDrawerBackdrop')?.classList.remove('hidden');
     document.getElementById('newQueryDrawer')?.classList.remove('hidden');
   },
