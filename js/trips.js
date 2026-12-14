@@ -11,6 +11,14 @@ const TripsView = {
     'Dropped',
     'All'
   ],
+  bookingTypeOptions: [
+    'Complete Package',
+    'Hotel Only',
+    'Flight Only',
+    'Rail / Train',
+    'Cab / Transfer',
+    'Visa Only'
+  ],
 
   init() {
     this.injectDrawerHTML();
@@ -34,18 +42,29 @@ const TripsView = {
     return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   },
 
+  normalizeTypes(trip) {
+    if (Array.isArray(trip.bookingTypes) && trip.bookingTypes.length) {
+      return trip.bookingTypes;
+    }
+    if (trip.bookingType) {
+      return [trip.bookingType];
+    }
+    return ['Complete Package'];
+  },
+
   getFilteredTrips() {
     const q = this.searchQuery.trim().toLowerCase();
     return Store.getTrips().filter(t => {
       const statusOk = this.activeStatus === 'All' || t.status === this.activeStatus;
       if (!statusOk) return false;
       if (!q) return true;
+      const types = this.normalizeTypes(t);
       return (
         t.id.toLowerCase().includes(q) ||
         t.guest.toLowerCase().includes(q) ||
         (t.phone || '').toLowerCase().includes(q) ||
         (t.destination || '').toLowerCase().includes(q) ||
-        (t.bookingType || '').toLowerCase().includes(q) ||
+        types.some(bt => bt.toLowerCase().includes(q)) ||
         (t.tags || []).some(tag => tag.toLowerCase().includes(q))
       );
     });
@@ -108,16 +127,17 @@ const TripsView = {
                   <th style="padding:12px 14px;">Contact</th>
                   <th style="padding:12px 14px;">Details</th>
                   <th style="padding:12px 14px;">Team</th>
-                  <th style="padding:12px 14px;">Tags & Type</th>
+                  <th style="padding:12px 14px;">Booking Types & Tags</th>
                   <th style="padding:12px 16px;text-align:right;">Stage</th>
                 </tr>
               </thead>
               <tbody>
                 ${filtered.map(t => {
                   const cleanPhone = (t.phone || '').replace(/[^0-9]/g, '');
+                  const types = this.normalizeTypes(t);
                   return `
                     <tr style="border-bottom:1px solid var(--hairline);">
-                      <td style="padding:14px 16px;font-weight:700;color:var(--accent);">#${t.id}</td>
+                      <td style="padding:14px 16px;font-weight:700;color:var(--accent);cursor:pointer;">#${t.id}</td>
                       <td style="padding:14px 14px;">
                         <div style="display:flex;align-items:center;gap:6px;">
                           <span class="status-pill info" style="font-size:10px;padding:2px 7px;">${t.source || 'DQ'}</span>
@@ -140,7 +160,7 @@ const TripsView = {
                       </td>
                       <td style="padding:14px 14px;">
                         <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                          <span class="status-pill warning" style="font-size:10.5px;">${t.bookingType || 'Complete Package'}</span>
+                          ${types.map(bt => `<span class="status-pill warning" style="font-size:10.5px;">${bt}</span>`).join('')}
                           ${(t.tags || []).map(tag => `<span class="status-pill success" style="font-size:10.5px;">${tag}</span>`).join('')}
                         </div>
                       </td>
@@ -198,110 +218,177 @@ const TripsView = {
 
   injectDrawerHTML() {
     if (document.getElementById('newQueryDrawer')) return;
+    const inputStyle = 'width:100%;padding:10px 13px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;font-size:14px;';
+
     const wrapper = document.createElement('div');
     wrapper.innerHTML = `
       <div class="notif-backdrop hidden" id="queryDrawerBackdrop"></div>
-      <aside class="glass-surface hidden" id="newQueryDrawer" style="position:fixed;top:0;right:0;bottom:0;width:min(460px,100vw);z-index:1000;padding:22px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <div>
-            <span class="status-pill info">New Lead</span>
-            <h2 style="font-size:19px;margin-top:4px;">Add New Query</h2>
+      <aside class="glass-surface hidden" id="newQueryDrawer" style="position:fixed;inset:0;width:100vw;height:100vh;z-index:1000;padding:24px 20px 40px;overflow-y:auto;">
+        <div style="max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:18px;">
+          
+          <!-- Full-Screen Header -->
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hairline);padding-bottom:14px;">
+            <div>
+              <span class="status-pill info">New Lead • ${Store.state.org.code}</span>
+              <h2 style="font-size:24px;margin-top:4px;">Add New Query</h2>
+            </div>
+            <button class="icon-pill" id="closeQueryDrawerBtn" aria-label="Close" title="Close (Esc)">✕</button>
           </div>
-          <button class="icon-pill" id="closeQueryDrawerBtn" aria-label="Close">✕</button>
+
+          <form id="newQueryForm" style="display:flex;flex-direction:column;gap:16px;">
+            
+            <!-- Multi-Select Booking Types -->
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <label class="muted-text" style="font-size:12.5px;font-weight:600;">Booking Type (Select one or multiple) *</label>
+                <span id="selectedTypesCount" class="status-pill info" style="font-size:11px;">1 Selected</span>
+              </div>
+              <div id="multiBookingTypeGroup" style="display:flex;flex-wrap:wrap;gap:8px;">
+                ${this.bookingTypeOptions.map((opt, idx) => `
+                  <label style="cursor:pointer;user-select:none;">
+                    <input type="checkbox" name="bookingTypes" value="${opt}" ${idx === 0 ? 'checked' : ''} style="display:none;" />
+                    <span class="bt-chip ${idx === 0 ? 'active' : ''}" style="display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--hairline);background:${idx === 0 ? 'var(--accent)' : 'var(--glass-bg)'};color:${idx === 0 ? '#fff' : 'var(--text-primary)'};transition:all 0.18s ease;">
+                      <span class="bt-check">${idx === 0 ? '✓' : '+'}</span> ${opt}
+                    </span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Row 1: Guest & Phone -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Guest Name *</label>
+                <input type="text" name="guest" required placeholder="e.g. Mr. Amit Sharma" style="${inputStyle}" />
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Phone / WhatsApp *</label>
+                <input type="tel" name="phone" required placeholder="+91-98350XXXXX" style="${inputStyle}" />
+              </div>
+            </div>
+
+            <!-- Row 2: Destination & Lead Source -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Destination *</label>
+                <input type="text" name="destination" required placeholder="e.g. Sikkim & Darjeeling" style="${inputStyle}" />
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Lead Source</label>
+                <select name="source" style="${inputStyle}">
+                  <option value="DQ">Direct Query (DQ)</option>
+                  <option value="REPEAT">Repeat Client (REPEAT)</option>
+                  <option value="RQ">Reference Query (RQ)</option>
+                  <option value="B2B">B2B Agent</option>
+                  <option value="META">Meta / Instagram Ads</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Row 3: Travel Date, Nights, Adults, Children -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;">
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Travel Date *</label>
+                <input type="date" name="startDate" required style="${inputStyle}" />
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Nights</label>
+                <input type="number" name="nights" min="0" value="4" style="${inputStyle}" />
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Adults</label>
+                <input type="number" name="adults" min="1" value="2" style="${inputStyle}" />
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Children</label>
+                <input type="number" name="children" min="0" value="0" style="${inputStyle}" />
+              </div>
+            </div>
+
+            <!-- Row 4: Assign To & Est. Budget -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Assign To</label>
+                <select name="team" style="${inputStyle}">
+                  ${Store.state.users.map(u => `<option value="${u.name}">${u.name}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Est. Budget (INR)</label>
+                <input type="number" name="totalAmount" min="0" placeholder="85000" style="${inputStyle}" />
+              </div>
+            </div>
+
+            <!-- Row 5: Tags & Notes -->
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Tags (comma-separated)</label>
+                <input type="text" name="tags" placeholder="e.g. Package Customized, Honeymoon" style="${inputStyle}" />
+              </div>
+              <div>
+                <label class="muted-text" style="font-size:12px;display:block;margin-bottom:5px;">Initial Requirement Notes</label>
+                <input type="text" name="notes" placeholder="e.g. Need 4-star hotel near Mall Road + flight quote" style="${inputStyle}" />
+              </div>
+            </div>
+
+            <!-- Submit & Cancel Bar -->
+            <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;padding-top:14px;border-top:1px solid var(--hairline);">
+              <button type="button" id="cancelQueryDrawerBtn" class="seg-btn active" style="flex:none;padding:11px 20px;">Cancel</button>
+              <button type="submit" class="nav-btn active" style="background:var(--accent);color:#fff;padding:11px 24px;font-weight:600;font-size:14px;">
+                Save Query to Pipeline
+              </button>
+            </div>
+
+          </form>
         </div>
-
-        <form id="newQueryForm" style="display:flex;flex-direction:column;gap:12px;">
-          <div>
-            <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Booking Type *</label>
-            <select name="bookingType" required style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;">
-              <option value="Complete Package">Complete Package</option>
-              <option value="Hotel Only">Hotel Only</option>
-              <option value="Flight Only">Flight Only</option>
-              <option value="Rail/Train">Rail / Train</option>
-              <option value="Cab/Transfer">Cab / Transfer</option>
-              <option value="Visa">Visa Only</option>
-            </select>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Guest Name *</label>
-              <input type="text" name="guest" required placeholder="e.g. Mr. Amit Sharma" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Phone / WhatsApp *</label>
-              <input type="tel" name="phone" required placeholder="+91-98350XXXXX" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Destination *</label>
-              <input type="text" name="destination" required placeholder="e.g. Sikkim & Darjeeling" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Lead Source</label>
-              <select name="source" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;">
-                <option value="DQ">Direct Query (DQ)</option>
-                <option value="REPEAT">Repeat Client (REPEAT)</option>
-                <option value="RQ">Reference Query (RQ)</option>
-                <option value="B2B">B2B Agent</option>
-                <option value="META">Meta / Instagram Ads</option>
-              </select>
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1.2fr 0.8fr 0.8fr 0.8fr;gap:8px;">
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Travel Date *</label>
-              <input type="date" name="startDate" required style="width:100%;padding:9px 8px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Nights</label>
-              <input type="number" name="nights" min="0" value="4" style="width:100%;padding:9px 8px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Adults</label>
-              <input type="number" name="adults" min="1" value="2" style="width:100%;padding:9px 8px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Children</label>
-              <input type="number" name="children" min="0" value="0" style="width:100%;padding:9px 8px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Assign To</label>
-              <select name="team" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;">
-                ${Store.state.users.map(u => `<option value="${u.name}">${u.name}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Est. Budget (INR)</label>
-              <input type="number" name="totalAmount" min="0" placeholder="85000" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-            </div>
-          </div>
-
-          <div>
-            <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Tags (comma-separated)</label>
-            <input type="text" name="tags" placeholder="e.g. Package Customized, Flight Booking" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid var(--hairline);background:var(--glass-bg);color:var(--text-primary);font-family:inherit;" />
-          </div>
-
-          <button type="submit" class="nav-btn active" style="margin-top:6px;background:var(--accent);color:#fff;justify-content:center;padding:11px;font-weight:600;">
-            Save Query to Pipeline
-          </button>
-        </form>
       </aside>
     `;
     document.body.appendChild(wrapper);
 
+    // Multi-Select Booking Type Pill Toggle Wiring
+    const group = document.getElementById('multiBookingTypeGroup');
+    const syncChipsUI = () => {
+      const checkboxes = group.querySelectorAll('input[type="checkbox"]');
+      let checkedCount = 0;
+      checkboxes.forEach(cb => {
+        const chip = cb.parentElement.querySelector('.bt-chip');
+        const icon = chip.querySelector('.bt-check');
+        if (cb.checked) {
+          checkedCount++;
+          chip.style.background = 'var(--accent)';
+          chip.style.color = '#fff';
+          icon.textContent = '✓';
+        } else {
+          chip.style.background = 'var(--glass-bg)';
+          chip.style.color = 'var(--text-primary)';
+          icon.textContent = '+';
+        }
+      });
+      const badge = document.getElementById('selectedTypesCount');
+      if (badge) badge.textContent = `${checkedCount} Selected`;
+    };
+
+    group?.addEventListener('change', syncChipsUI);
+
     document.getElementById('closeQueryDrawerBtn')?.addEventListener('click', () => this.closeNewQueryDrawer());
+    document.getElementById('cancelQueryDrawerBtn')?.addEventListener('click', () => this.closeNewQueryDrawer());
     document.getElementById('queryDrawerBackdrop')?.addEventListener('click', () => this.closeNewQueryDrawer());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !document.getElementById('newQueryDrawer')?.classList.contains('hidden')) {
+        this.closeNewQueryDrawer();
+      }
+    });
 
     document.getElementById('newQueryForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const selectedTypes = fd.getAll('bookingTypes').map(v => v.toString());
+
+      if (!selectedTypes.length) {
+        alert('Please select at least one Booking Type.');
+        return;
+      }
+
       const randomId = String(Math.floor(5100000 + Math.random() * 899999));
       const rawTags = (fd.get('tags') || '').toString().split(',').map(s => s.trim()).filter(Boolean);
 
@@ -310,7 +397,8 @@ const TripsView = {
         guest: fd.get('guest').toString().trim(),
         phone: fd.get('phone').toString().trim(),
         source: fd.get('source').toString(),
-        bookingType: fd.get('bookingType').toString(),
+        bookingType: selectedTypes.join(' + '),
+        bookingTypes: selectedTypes,
         destination: fd.get('destination').toString().trim(),
         startDate: fd.get('startDate').toString(),
         nights: Number(fd.get('nights') || 0),
@@ -320,11 +408,17 @@ const TripsView = {
         team: fd.get('team').toString(),
         updatedAt: 'Just now',
         tags: rawTags.length ? rawTags : ['New Lead'],
+        notes: (fd.get('notes') || '').toString().trim(),
         totalAmount: Number(fd.get('totalAmount') || 0),
         paidAmount: 0
       });
 
       e.target.reset();
+      // Reset default first pill checked
+      const cbs = group.querySelectorAll('input[type="checkbox"]');
+      cbs.forEach((cb, i) => { cb.checked = i === 0; });
+      syncChipsUI();
+
       this.closeNewQueryDrawer();
       this.activeStatus = 'New Query';
       this.render();
