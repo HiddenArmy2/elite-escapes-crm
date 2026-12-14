@@ -1,18 +1,29 @@
-/* ==========================================================================
-   Elite Escapes Travel — Centralized Data Store & Shell Controller (Stage 1)
-   ========================================================================== */
-
 const STORAGE_KEY = 'elite_escapes_crm_v1';
+
+// Paste your Supabase Project URL & Anon Public Key here:
+const SUPABASE_URL = '';      // e.g. 'https://xyzcompany.supabase.co'
+const SUPABASE_ANON_KEY = ''; // e.g. 'eyJhbGciOiJIUzI1NiIsInR5cCI6...'
 
 const DEFAULT_DATA = {
   theme: 'light',
+  activeRole: 'Admin',
   org: {
     name: 'Elite Escapes Travel',
     code: 'EETEXM',
     prefix: 'EET',
     currency: 'INR',
     gstin: '10ACLPV6091P1ZW',
-    address: 'M-2/27, Sri Krishnapuri, Boring Road, Patna, Bihar - 800001'
+    supportPhone: '+91-7360062678',
+    autoLockDays: 30,
+    minMarkup: 10,
+    address: 'M-2/27, Sri Krishnapuri, Boring Road, Patna, Bihar - 800001',
+    bank: {
+      accountName: 'Elite Escapes',
+      bankName: 'Kotak Mahindra Bank',
+      branch: 'PATNA BRANCH',
+      ifsc: 'KKBK0005651',
+      accountNumber: '5448265172'
+    }
   },
   users: [
     { id: 'u1', name: 'Abhishek Kumar', email: 'patna@eliteescapes.in', roles: ['Admin', 'Sales Head', 'Operation Head'] },
@@ -93,11 +104,11 @@ const DEFAULT_DATA = {
     }
   ],
   payments: [
-    { id: 'p1', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 1242, dueDate: 'Today', status: 'Upcoming' },
-    { id: 'p2', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 19050, dueDate: 'Today', status: 'Upcoming' },
-    { id: 'p3', type: 'incoming', tripId: '4809296', guest: 'Mrs. Aradhya Singh', amount: 16500, dueDate: 'in 3 days', status: 'Upcoming' },
-    { id: 'p4', type: 'incoming', tripId: '5095715', guest: 'Mr. Rahul Benipuri', amount: 25485, dueDate: 'Overdue', status: 'Overdue' },
-    { id: 'p5', type: 'outgoing', tripId: '5010310', supplier: 'Harsh Travels', amount: 24414.86, dueDate: 'Yesterday', status: 'Overdue' }
+    { id: 'p1', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 1242, dueDate: 'Today', status: 'Upcoming', comment: '' },
+    { id: 'p2', type: 'incoming', tripId: '5043246', guest: 'Ms. Henal Mehta', amount: 19050, dueDate: 'Today', status: 'Upcoming', comment: '' },
+    { id: 'p3', type: 'incoming', tripId: '4809296', guest: 'Mrs. Aradhya Singh', amount: 16500, dueDate: 'in 3 days', status: 'Upcoming', comment: '' },
+    { id: 'p4', type: 'incoming', tripId: '5095715', guest: 'Mr. Rahul Benipuri', amount: 25485, dueDate: 'Overdue', status: 'Overdue', comment: '' },
+    { id: 'p5', type: 'outgoing', tripId: '5010310', supplier: 'Harsh Travels', amount: 24414.86, dueDate: 'Yesterday', status: 'Overdue', comment: '' }
   ],
   followups: [
     { id: 'f1', tripId: '5010310', guest: 'Mr. Jitendra Kishore Verma', note: 'Confirm Munnar resort room upgrade', due: 'Today', done: false },
@@ -131,16 +142,82 @@ const DEFAULT_DATA = {
 
 const Store = {
   state: null,
+  supabase: null,
+  syncTimer: null,
+  isApplyingRemote: false,
 
   init() {
     const saved = localStorage.getItem(STORAGE_KEY);
     this.state = saved ? JSON.parse(saved) : structuredClone(DEFAULT_DATA);
-    this.save();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     this.applyTheme(this.state.theme);
+    this.initCloudSync();
+  },
+
+  async initCloudSync() {
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !window.supabase) return;
+
+    try {
+      this.supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      const orgCode = this.state.org?.code || 'EETEXM';
+
+      // 1. Fetch latest cloud snapshot on load
+      const { data, error } = await this.supabase
+        .from('eet_workspace_state')
+        .select('payload')
+        .eq('org_code', orgCode)
+        .maybeSingle();
+
+      if (!error && data && data.payload) {
+        const localTheme = this.state.theme;
+        this.state = { ...data.payload, theme: localTheme };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+        if (window.DashboardView) window.DashboardView.render();
+      } else if (!error && !data) {
+        // Seed initial cloud row if empty
+        await this.pushToCloudNow();
+      }
+
+      // 2. Subscribe to real-time updates from other staff devices
+      this.supabase
+        .channel('eet-live-sync')
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'eet_workspace_state', filter: `org_code=eq.${orgCode}` },
+          (payload) => {
+            if (!payload.new?.payload) return;
+            this.isApplyingRemote = true;
+            const localTheme = this.state.theme;
+            this.state = { ...payload.new.payload, theme: localTheme };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+            if (window.DashboardView && document.querySelector('.nav-btn[data-route="dashboard"]')?.classList.contains('active')) {
+              window.DashboardView.render();
+            }
+            this.isApplyingRemote = false;
+          }
+        )
+        .subscribe();
+    } catch (err) {
+      console.warn('Supabase offline fallback active:', err.message);
+    }
   },
 
   save() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    if (!this.supabase || this.isApplyingRemote) return;
+
+    clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => this.pushToCloudNow(), 400);
+  },
+
+  async pushToCloudNow() {
+    if (!this.supabase) return;
+    const orgCode = this.state.org?.code || 'EETEXM';
+    await this.supabase.from('eet_workspace_state').upsert({
+      org_code: orgCode,
+      payload: this.state,
+      updated_at: new Date().toISOString()
+    });
   },
 
   applyTheme(theme) {
@@ -148,7 +225,7 @@ const Store = {
     document.documentElement.setAttribute('data-theme', theme);
     const emojiEl = document.getElementById('themeEmoji');
     if (emojiEl) emojiEl.textContent = theme === 'dark' ? '🌙' : '☀️';
-    this.save();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
   },
 
   toggleTheme() {
@@ -156,15 +233,58 @@ const Store = {
   },
 
   getTrips() { return this.state.trips; },
+
   addTrip(trip) {
     this.state.trips.unshift(trip);
     this.save();
+    if (this.supabase) {
+      this.supabase.from('eet_trips').upsert({
+        id: trip.id,
+        org_code: 'EETEXM',
+        guest: trip.guest,
+        phone: trip.phone,
+        source: trip.source,
+        booking_type: trip.bookingType,
+        destination: trip.destination,
+        start_date: trip.startDate || null,
+        nights: trip.nights,
+        adults: trip.adults,
+        children: trip.children,
+        status: trip.status,
+        team: trip.team,
+        tags: trip.tags || [],
+        total_amount: trip.totalAmount || 0,
+        paid_amount: trip.paidAmount || 0
+      });
+    }
   },
+
   updateTrip(id, patch) {
     const idx = this.state.trips.findIndex(t => t.id === id);
     if (idx !== -1) {
       this.state.trips[idx] = { ...this.state.trips[idx], ...patch };
       this.save();
+      if (this.supabase) {
+        const t = this.state.trips[idx];
+        this.supabase.from('eet_trips').upsert({
+          id: t.id,
+          org_code: 'EETEXM',
+          guest: t.guest,
+          phone: t.phone,
+          source: t.source,
+          booking_type: t.bookingType,
+          destination: t.destination,
+          start_date: t.startDate || null,
+          nights: t.nights,
+          adults: t.adults,
+          children: t.children,
+          status: t.status,
+          team: t.team,
+          tags: t.tags || [],
+          total_amount: t.totalAmount || 0,
+          paid_amount: t.paidAmount || 0
+        });
+      }
     }
   }
 };
@@ -210,7 +330,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeFilter = 'all';
 
   function renderNotifications() {
-    const items = Store.state.notifications;
+    const items = Store.state.notifications || [];
     const unreadCount = items.filter(n => n.unread).length;
     badge.textContent = unreadCount;
     badge.classList.toggle('hidden', unreadCount === 0);
@@ -280,7 +400,7 @@ document.addEventListener('DOMContentLoaded', () => {
     );
     searchBox.innerHTML = matches.length
       ? matches.map(t => `
-          <div class="notif-item" style="margin-bottom:6px;">
+          <div class="notif-item" data-open-trip="${t.id}" style="margin-bottom:6px;">
             <div class="notif-item-title">#${t.id} • ${t.guest}</div>
             <div class="muted-text">${t.destination} • ${t.status}</div>
           </div>
@@ -288,14 +408,4 @@ document.addEventListener('DOMContentLoaded', () => {
       : `<div class="muted-text" style="padding:8px;">No matching trips found.</div>`;
     searchBox.classList.remove('hidden');
   });
-
-  // 5. Render Stage 1 Quick Counters on Shell Preview
-  const quickCounts = document.getElementById('shellQuickCounts');
-  if (quickCounts) {
-    quickCounts.innerHTML = `
-      <div class="mini-pill-stat"><strong>${Store.getTrips().length}</strong> Trips</div>
-      <div class="mini-pill-stat"><strong>${Store.state.payments.length}</strong> Payment Entries</div>
-      <div class="mini-pill-stat"><strong>${Store.state.services.hotels.length}</strong> Hotels</div>
-    `;
-  }
 });
