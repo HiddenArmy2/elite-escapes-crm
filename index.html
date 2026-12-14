@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Elite Escapes Travel • CRM & ERP (EETEXM)</title>
+  <link rel="stylesheet" href="css/apple-glass.css" />
+</head>
+<body>
+  <!-- Ambient Background Mesh -->
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <!-- Sticky Top Liquid Glass Navigation Bar -->
+  <header class="glass-navbar">
+    <div class="nav-left">
+      <a href="#dashboard" class="brand-pill" data-route="dashboard">
+        <span class="brand-dot"></span>
+        <span class="brand-title">Elite Escapes</span>
+        <span class="brand-code">EET</span>
+      </a>
+
+      <nav class="primary-nav" id="primaryNav" aria-label="Main Navigation">
+        <!-- Dashboard -->
+        <div class="nav-dropdown">
+          <button class="nav-btn active" data-route="dashboard">Dashboard</button>
+        </div>
+
+        <!-- Trips -->
+        <div class="nav-dropdown">
+          <button class="nav-btn" data-menu="trips">Trips <span class="chev">▾</span></button>
+          <div class="dropdown-panel glass-surface">
+            <button data-route="trips">Trips Pipeline</button>
+            <button data-route="sales-reports">Sales Reports</button>
+            <button data-route="trip-requests">Trip Plan Requests</button>
+          </div>
+        </div>
+
+        <!-- Bookings -->
+        <div class="nav-dropdown">
+          <button class="nav-btn" data-menu="bookings">Bookings <span class="chev">▾</span></button>
+          <div class="dropdown-panel glass-surface">
+            <button data-route="hotel-bookings">Hotel Bookings</button>
+            <button data-route="check-in-outs">Hotel Check-In/Outs</button>
+            <button data-route="ops-bookings">Operational Bookings</button>
+            <button data-route="quote-diff">Quote Bookings Diff</button>
+            <button data-route="visa-bookings">Visa Bookings</button>
+          </div>
+        </div>
+
+        <!-- Accounting -->
+        <div class="nav-dropdown">
+          <button class="nav-btn" data-menu="accounting">Accounting <span class="chev">▾</span></button>
+          <div class="dropdown-panel glass-surface">
+            <button data-route="incoming-payments">Incoming Payments</button>
+            <button data-route="outgoing-payments">Outgoing Payments</button>
+            <button data-route="check-in-report">Trip Check In/Out Report</button>
+            <button data-route="accounts">Accounts</button>
+            <button data-route="transactions">Transactions</button>
+          </div>
+        </div>
+
+        <!-- Services -->
+        <div class="nav-dropdown">
+          <button class="nav-btn" data-menu="services">Services <span class="chev">▾</span></button>
+          <div class="dropdown-panel glass-surface">
+            <button data-route="hotels">Hotels</button>
+            <button data-route="hotel-prices">Hotel Prices</button>
+            <button data-route="transport">Transport</button>
+            <button data-route="transport-prices">Transport Prices</button>
+            <button data-route="activities">Travel Activities</button>
+            <button data-route="activity-prices">Travel Activity Prices</button>
+            <button data-route="visas">Visa</button>
+          </div>
+        </div>
+
+        <!-- Suppliers -->
+        <div class="nav-dropdown">
+          <button class="nav-btn" data-menu="suppliers">Suppliers <span class="chev">▾</span></button>
+          <div class="dropdown-panel glass-surface">
+            <button data-route="transport-suppliers">Transport Suppliers</button>
+            <button data-route="hotel-suppliers">Hotel Suppliers</button>
+            <button data-route="activity-suppliers">Activity Suppliers</button>
+            <button data-route="visa-suppliers">Visa Suppliers</button>
+          </div>
+        </div>
+
+        <!-- Organization -->
+        <div class="nav-dropdown">
+          <button class="nav-btn" data-menu="org">Organization <span class="chev">▾</span></button>
+          <div class="dropdown-panel glass-surface">
+            <button data-route="org-repository">Repository</button>
+            <button data-route="org-users">Users & Roles</button>
+            <button data-route="org-settings">Brand & Settings</button>
+          </div>
+        </div>
+      </nav>
+    </div>
+
+    <!-- Center Global Search -->
+    <div class="nav-center">
+      <div class="search-pill">
+        <span class="search-icon">🔍</span>
+        <input type="search" id="globalTripSearch" placeholder="Search for trips (ID, guest, phone, destination)..." autocomplete="off" />
+      </div>
+      <div class="search-results-popover glass-surface hidden" id="globalSearchResults"></div>
+    </div>
+
+    <!-- Right Controls: Theme Toggle + Notification Bell + Profile -->
+    <div class="nav-right">
+      <button class="icon-pill theme-toggle" id="themeToggle" title="Switch Light / Dark Mode" aria-label="Toggle Theme">
+        <span id="themeEmoji">☀️</span>
+      </button>
+
+      <button class="icon-pill bell-btn" id="notifBellBtn" title="Notifications" aria-label="Notifications" aria-expanded="false">
+        <span>🔔</span>
+        <span class="badge-dot" id="notifUnreadBadge">3</span>
+      </button>
+
+      <div class="user-chip" title="Abhishek Kumar (Admin)">
+        <span class="avatar">AK</span>
+        <span class="user-name">Abhishek</span>
+      </div>
+
+      <button class="icon-pill mobile-menu-btn" id="mobileMenuBtn" aria-label="Open Menu">☰</button>
+    </div>
+  </header>
+
+  <!-- Notification Popover (Outside header stacking context so it never clips) -->
+  <div class="notif-backdrop hidden" id="notifBackdrop"></div>
+  <aside class="notif-popover glass-surface hidden" id="notifPopover" role="dialog" aria-label="Notifications">
+    <div class="notif-header">
+      <div>
+        <h3>Notifications</h3>
+        <p class="muted-text" id="notifSubtitle">3 unread alerts</p>
+      </div>
+      <button class="text-action-btn" id="markAllReadBtn">Mark all read</button>
+    </div>
+
+    <div class="segmented-pills notif-filters" id="notifFilterTabs">
+      <button class="seg-btn active" data-filter="all">All</button>
+      <button class="seg-btn" data-filter="payments">Payments</button>
+      <button class="seg-btn" data-filter="followups">Follow-ups</button>
+      <button class="seg-btn" data-filter="leads">Leads</button>
+    </div>
+
+    <div class="notif-list" id="notifList"></div>
+  </aside>
+
+  <!-- Main View Mount Point (Populated by Stage 2+ modules) -->
+  <main class="app-container" id="app-main">
+    <section class="glass-card welcome-shell">
+      <div class="shell-header">
+        <div>
+          <span class="status-pill info">Stage 1 Shell Active</span>
+          <h1>Elite Escapes Travel Workspace</h1>
+          <p class="muted-text">Patna H.O. • Organization ID: <strong>EETEXM</strong> • Currency: <strong>INR</strong></p>
+        </div>
+        <div class="shell-stats-preview" id="shellQuickCounts"></div>
+      </div>
+      <p class="muted-text" style="margin-top: 12px;">
+        Theme switcher (☀️/🌙), navigation menus, global search, and the Notification Bell popover are live and backed by <code>js/store.js</code>. Add <code>js/dashboard.js</code> in Stage 2 to render the full executive dashboard here.
+      </p>
+    </section>
+  </main>
+
+  <script src="js/store.js"></script>
+  <!-- Stage 2+ scripts will be added right below this line -->
+  <!-- <script src="js/dashboard.js"></script> -->
+</body>
+</html>
