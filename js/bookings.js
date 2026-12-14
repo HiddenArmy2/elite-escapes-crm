@@ -8,7 +8,7 @@ const BookingsView = {
   routeMeta: {
     'hotel-bookings': { title: 'Hotel Bookings', subtitle: 'Reservations & Room-Night Ledger' },
     'check-in-outs': { title: 'Hotel Check-In / Outs', subtitle: 'Daily Property Movement Schedule' },
-    'ops-bookings': { title: 'Operational Bookings', subtitle: 'Cab, Driver & Activity Ground Dispatch' },
+    'ops-bookings': { title: 'Operational Bookings', subtitle: 'Cab, Driver, Flight & Activity Dispatch' },
     'quote-diff': { title: 'Quote Bookings Diff', subtitle: 'Quoted Net Cost vs. Actual Supplier Cost Audit' },
     'visa-bookings': { title: 'Visa Bookings', subtitle: 'Country-Wise Visa Processing & Status' }
   },
@@ -49,7 +49,7 @@ const BookingsView = {
           supplier: 'Global Visa Desk India',
           checkIn: '2027-01-09',
           checkOut: '2027-01-09',
-          nights: 1,
+          nights: 0,
           pax: '2A, 2C',
           quotedCost: 12800,
           bookedCost: 12800,
@@ -114,6 +114,45 @@ const BookingsView = {
     return 'INR ' + Number(num || 0).toLocaleString('en-IN');
   },
 
+  computeCheckOutDate(startDateStr, nights) {
+    if (!startDateStr) return '';
+    const d = new Date(startDateStr + 'T00:00:00');
+    if (isNaN(d)) return startDateStr;
+    const n = Math.max(0, Number(nights || 0));
+    d.setDate(d.getDate() + n);
+    return d.toISOString().slice(0, 10);
+  },
+
+  mapItemTypeToCategory(rawType) {
+    const t = (rawType || '').toLowerCase();
+    if (t.includes('hotel')) return 'Hotel';
+    if (t.includes('visa')) return 'Visa';
+    if (t.includes('activity') || t.includes('sightseeing')) return 'Activity';
+    if (t.includes('flight') || t.includes('rail') || t.includes('train')) return 'Flight/Rail';
+    return 'Transport';
+  },
+
+  mapBookingTypesToCategories(trip) {
+    const types = Array.isArray(trip.bookingTypes) && trip.bookingTypes.length
+      ? trip.bookingTypes
+      : [trip.bookingType || 'Complete Package'];
+
+    if (types.includes('Complete Package')) {
+      return ['Hotel', 'Transport'];
+    }
+
+    const cats = new Set();
+    types.forEach(bt => {
+      const lower = bt.toLowerCase();
+      if (lower.includes('hotel')) cats.add('Hotel');
+      else if (lower.includes('visa')) cats.add('Visa');
+      else if (lower.includes('flight') || lower.includes('rail')) cats.add('Flight/Rail');
+      else if (lower.includes('cab') || lower.includes('transport')) cats.add('Transport');
+      else cats.add('Activity');
+    });
+    return cats.size ? Array.from(cats) : ['Hotel'];
+  },
+
   render() {
     const main = document.getElementById('app-main');
     if (!main) return;
@@ -176,7 +215,6 @@ const BookingsView = {
       </div>
     `;
 
-    // Bind Sub-Tabs
     main.querySelectorAll('#bookingRouteTabs .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.activeRoute = btn.dataset.broute;
@@ -192,7 +230,6 @@ const BookingsView = {
       });
     });
 
-    // Bind Search
     const searchEl = document.getElementById('bookingsSearchInput');
     searchEl?.addEventListener('input', (e) => {
       this.searchQuery = e.target.value;
@@ -204,10 +241,8 @@ const BookingsView = {
       }
     });
 
-    // Bind Convert Modal
     document.getElementById('openConvertTripModalBtn')?.addEventListener('click', () => this.openConvertModal());
 
-    // Bind Inline Status Changes
     main.querySelectorAll('[data-bk-status]').forEach(sel => {
       sel.addEventListener('change', (e) => {
         const bk = (Store.state.bookings || []).find(b => b.id === sel.dataset.bkStatus);
@@ -219,7 +254,6 @@ const BookingsView = {
       });
     });
 
-    // Bind Actual Booked Cost Edits (for Quote Bookings Diff)
     main.querySelectorAll('[data-bk-actual]').forEach(inp => {
       inp.addEventListener('change', (e) => {
         const bk = (Store.state.bookings || []).find(b => b.id === inp.dataset.bkActual);
@@ -231,16 +265,15 @@ const BookingsView = {
       });
     });
 
-    // Bind 1-Click Voucher Buttons
     main.querySelectorAll('[data-voucher-id]').forEach(btn => {
       btn.addEventListener('click', () => this.openVoucherModal(btn.dataset.voucherId));
     });
   },
 
-  filterBookings(categoryFilter = null) {
+  filterBookings(allowedCategories = null) {
     const q = this.searchQuery.trim().toLowerCase();
     return (Store.state.bookings || []).filter(b => {
-      if (categoryFilter && b.category !== categoryFilter) return false;
+      if (Array.isArray(allowedCategories) && !allowedCategories.includes(b.category)) return false;
       if (this.activeRoute === 'hotel-bookings' && this.activeStatus !== 'All' && b.status !== this.activeStatus) {
         return false;
       }
@@ -303,7 +336,7 @@ const BookingsView = {
 
     // 2. Hotel Check-In / Outs Movement Chart
     if (this.activeRoute === 'check-in-outs') {
-      const rows = this.filterBookings('Hotel').sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
+      const rows = this.filterBookings(['Hotel']).sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
       return `
         <table style="width:100%;border-collapse:collapse;text-align:left;font-size:13.5px;">
           <thead>
@@ -338,11 +371,11 @@ const BookingsView = {
       `;
     }
 
-    // 3. Standard Bookings Table (Hotel Bookings, Operational Bookings, or Visa Bookings)
+    // 3. Standard Bookings Table (Hotel, Operational [Transport/Activity/Flight], or Visa)
     const catMap = {
-      'hotel-bookings': 'Hotel',
-      'ops-bookings': 'Transport',
-      'visa-bookings': 'Visa'
+      'hotel-bookings': ['Hotel'],
+      'ops-bookings': ['Transport', 'Activity', 'Flight/Rail'],
+      'visa-bookings': ['Visa']
     };
     const rows = this.filterBookings(catMap[this.activeRoute]);
 
@@ -366,8 +399,9 @@ const BookingsView = {
                 <div class="muted-text" style="font-size:12px;">${b.destination} • ${b.pax}</div>
               </td>
               <td style="padding:13px 14px;">
-                <div style="font-weight:600;">${b.serviceTitle}</div>
-                <div class="muted-text" style="font-size:12px;">${b.checkIn} → ${b.checkOut} (${b.nights}N)</div>
+                <span class="status-pill info" style="font-size:9.5px;padding:1px 6px;">${b.category}</span>
+                <div style="font-weight:600;margin-top:2px;">${b.serviceTitle}</div>
+                <div class="muted-text" style="font-size:12px;">${b.checkIn} → ${b.checkOut}${b.nights ? ` (${b.nights}N)` : ''}</div>
               </td>
               <td style="padding:13px 14px;">
                 <div style="font-weight:500;">${b.supplier || 'Unassigned'}</div>
@@ -410,6 +444,7 @@ const BookingsView = {
           <h3>Convert Query & Lock Bookings</h3>
           <button class="icon-pill" id="closeBookingConvertBtn">✕</button>
         </div>
+        <div id="alreadyConvertedNotice" class="status-pill warning hidden" style="margin-bottom:10px;display:block;font-size:11.5px;"></div>
         <form id="convertTripForm" style="display:flex;flex-direction:column;gap:11px;">
           <div>
             <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Select Trip / Query *</label>
@@ -421,8 +456,8 @@ const BookingsView = {
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <div>
-              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Advance Received (INR)</label>
-              <input type="number" name="advancePaid" min="0" value="25000" style="${inputStyle}" />
+              <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Advance Received Now (INR)</label>
+              <input type="number" name="advancePaid" id="convertAdvanceInput" min="0" value="0" style="${inputStyle}" />
             </div>
             <div>
               <label class="muted-text" style="font-size:12px;display:block;margin-bottom:4px;">Balance Due Date</label>
@@ -444,7 +479,7 @@ const BookingsView = {
             <button class="icon-pill" id="closeVoucherModalBtn">✕</button>
           </div>
         </div>
-        <div id="voucherModalContent" style="padding:18px;border-radius:14px;background:var(--glass-elevated);border:1px solid var(--hairline);"></div>
+        <div id="voucherModalContent" class="printable-sheet" style="padding:18px;border-radius:14px;background:var(--glass-elevated);border:1px solid var(--hairline);"></div>
       </div>
     `;
     document.body.appendChild(div);
@@ -460,18 +495,30 @@ const BookingsView = {
     document.getElementById('closeVoucherModalBtn')?.addEventListener('click', closeAll);
     document.getElementById('printVoucherNowBtn')?.addEventListener('click', () => window.print());
 
+    document.getElementById('convertTripSelect')?.addEventListener('change', (e) => {
+      this.checkAlreadyConvertedWarning(e.target.value);
+    });
+
     document.getElementById('convertTripForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const tripId = fd.get('tripId').toString();
       const supplier = fd.get('supplier').toString();
-      const advancePaid = Number(fd.get('advancePaid') || 0);
+      const advancePaid = Math.max(0, Number(fd.get('advancePaid') || 0));
       const dueDate = fd.get('balanceDueDate').toString();
 
       const trip = Store.getTrips().find(t => t.id === tripId);
       if (!trip) return;
 
-      // Update trip status & paid amount
+      const existingBookings = (Store.state.bookings || []).filter(b => b.tripId === trip.id);
+      if (existingBookings.length > 0) {
+        const proceed = confirm(
+          `Trip #${trip.id} (${trip.guest}) already has ${existingBookings.length} booking(s) locked.\n\nClick OK to append only new items without duplicating existing bookings or balance schedules.`
+        );
+        if (!proceed) return;
+      }
+
+      const todayIso = new Date().toISOString().slice(0, 10);
       const newPaid = Number(trip.paidAmount || 0) + advancePaid;
       Store.updateTrip(trip.id, {
         status: 'Converted',
@@ -479,14 +526,38 @@ const BookingsView = {
         updatedAt: 'Just now'
       });
 
-      // Pull latest saved quotation items if available, otherwise create default Hotel booking
+      // Record advance in Accounting Ledger if > 0
+      if (advancePaid > 0 && Store.state.transactions) {
+        Store.state.transactions.unshift({
+          id: 'tx_conv_' + Date.now(),
+          date: todayIso,
+          direction: 'CR',
+          tripId: trip.id,
+          party: trip.guest,
+          customerGstin: '',
+          gstRate: 5,
+          account: (Store.state.accounts && Store.state.accounts[0]?.name) || 'Kotak Mahindra Bank (Patna Main)',
+          mode: 'Booking Advance',
+          ref: `CONV-${trip.id}`,
+          comment: 'Advance logged during trip conversion',
+          amount: advancePaid,
+          currency: 'INR',
+          fxRate: 1
+        });
+      }
+
       const quotes = (Store.state.quotations && Store.state.quotations[trip.id]) || [];
       const latestQuote = quotes[quotes.length - 1];
       const paxLabel = `${trip.adults}A${trip.children ? ', ' + trip.children + 'C' : ''}`;
+      const computedCheckOut = this.computeCheckOutDate(trip.startDate, trip.nights);
 
       if (latestQuote && latestQuote.items && latestQuote.items.length) {
         latestQuote.items.forEach((it, idx) => {
-          const cat = ['Hotel', 'Transport', 'Visa'].includes(it.type) ? it.type : 'Hotel';
+          const alreadyExists = existingBookings.some(eb => eb.serviceTitle === it.title);
+          if (alreadyExists) return;
+
+          const cat = this.mapItemTypeToCategory(it.type);
+          const itemNights = cat === 'Hotel' ? (trip.nights || 1) : 0;
           Store.state.bookings.unshift({
             id: 'bk_' + Date.now() + '_' + idx,
             tripId: trip.id,
@@ -496,8 +567,8 @@ const BookingsView = {
             serviceTitle: it.title,
             supplier,
             checkIn: trip.startDate,
-            checkOut: trip.startDate,
-            nights: trip.nights || 1,
+            checkOut: cat === 'Hotel' ? computedCheckOut : trip.startDate,
+            nights: itemNights,
             pax: paxLabel,
             quotedCost: Number(it.netCost || 0) * Number(it.qty || 1),
             bookedCost: Number(it.netCost || 0) * Number(it.qty || 1),
@@ -506,28 +577,40 @@ const BookingsView = {
           });
         });
       } else {
-        Store.state.bookings.unshift({
-          id: 'bk_' + Date.now(),
-          tripId: trip.id,
-          guest: trip.guest,
-          destination: trip.destination,
-          category: 'Hotel',
-          serviceTitle: `${trip.destination} ${trip.nights}N Confirmed Package Stay`,
-          supplier,
-          checkIn: trip.startDate,
-          checkOut: trip.startDate,
-          nights: trip.nights || 1,
-          pax: paxLabel,
-          quotedCost: Math.round((trip.totalAmount || 50000) * 0.82),
-          bookedCost: Math.round((trip.totalAmount || 50000) * 0.82),
-          status: 'New',
-          driverOrRef: 'Pending Conf'
+        const categories = this.mapBookingTypesToCategories(trip);
+        const estCostEach = Math.round(((trip.totalAmount || 50000) * 0.82) / categories.length);
+
+        categories.forEach((cat, idx) => {
+          const title = `${trip.destination} — ${cat} Service (${trip.nights}N)`;
+          if (existingBookings.some(eb => eb.serviceTitle === title)) return;
+
+          Store.state.bookings.unshift({
+            id: 'bk_' + Date.now() + '_' + idx,
+            tripId: trip.id,
+            guest: trip.guest,
+            destination: trip.destination,
+            category: cat,
+            serviceTitle: title,
+            supplier,
+            checkIn: trip.startDate,
+            checkOut: cat === 'Hotel' ? computedCheckOut : trip.startDate,
+            nights: cat === 'Hotel' ? (trip.nights || 1) : 0,
+            pax: paxLabel,
+            quotedCost: estCostEach,
+            bookedCost: estCostEach,
+            status: 'New',
+            driverOrRef: 'Pending Conf'
+          });
         });
       }
 
-      // Auto-create balance instalment in Incoming Payments
+      // Only create an open balance instalment if one doesn't already exist for this trip
       const remaining = Math.max(0, Number(trip.totalAmount || 0) - newPaid);
-      if (remaining > 0) {
+      const hasOpenSchedule = (Store.state.payments || []).some(
+        p => p.type === 'incoming' && p.tripId === trip.id && p.status !== 'Paid'
+      );
+
+      if (remaining > 0 && !hasOpenSchedule) {
         Store.state.payments.unshift({
           id: 'pay_' + Date.now(),
           type: 'incoming',
@@ -535,7 +618,9 @@ const BookingsView = {
           guest: trip.guest,
           amount: remaining,
           dueDate: dueDate || 'Upcoming',
-          status: 'Upcoming'
+          status: 'Upcoming',
+          verified: false,
+          comment: 'Balance receivable after conversion'
         });
       }
 
@@ -545,13 +630,27 @@ const BookingsView = {
     });
   },
 
+  checkAlreadyConvertedWarning(tripId) {
+    const notice = document.getElementById('alreadyConvertedNotice');
+    if (!notice) return;
+    const count = (Store.state.bookings || []).filter(b => b.tripId === tripId).length;
+    if (count > 0) {
+      notice.textContent = `Note: Trip #${tripId} already has ${count} booking(s). Duplicate items will be skipped automatically.`;
+      notice.classList.remove('hidden');
+    } else {
+      notice.classList.add('hidden');
+    }
+  },
+
   openConvertModal() {
     const tripSel = document.getElementById('convertTripSelect');
     const supSel = document.getElementById('convertSupplierSelect');
+    const trips = Store.getTrips();
     if (tripSel) {
-      tripSel.innerHTML = Store.getTrips().map(t =>
+      tripSel.innerHTML = trips.map(t =>
         `<option value="${t.id}">#${t.id} • ${t.guest} (${t.destination} - ${t.status})</option>`
       ).join('');
+      if (trips[0]) this.checkAlreadyConvertedWarning(trips[0].id);
     }
     if (supSel) {
       supSel.innerHTML = (Store.state.suppliers || []).map(s =>
@@ -572,7 +671,7 @@ const BookingsView = {
         <div>
           <div style="font-size:17px;font-weight:800;color:var(--accent);">ELITE ESCAPES TRAVEL</div>
           <div class="muted-text" style="font-size:11px;">${Store.state.org.address}</div>
-          <div class="muted-text" style="font-size:11px;">24x7 Ops Helpline: +91-7360062678</div>
+          <div class="muted-text" style="font-size:11px;">24x7 Ops Helpline: ${Store.state.org.supportPhone || '+91-7360062678'}</div>
         </div>
         <div style="text-align:right;">
           <div style="font-weight:700;font-size:13px;">SERVICE VOUCHER</div>
@@ -584,7 +683,7 @@ const BookingsView = {
         <div><span class="muted-text">Lead Guest:</span><br/><strong>${bk.guest}</strong></div>
         <div><span class="muted-text">Occupancy / Pax:</span><br/><strong>${bk.pax}</strong></div>
         <div><span class="muted-text">Check-In / Start:</span><br/><strong>${bk.checkIn}</strong></div>
-        <div><span class="muted-text">Check-Out / Duration:</span><br/><strong>${bk.checkOut} (${bk.nights}N)</strong></div>
+        <div><span class="muted-text">Check-Out / Duration:</span><br/><strong>${bk.checkOut}${bk.nights ? ` (${bk.nights}N)` : ''}</strong></div>
       </div>
 
       <div style="padding:12px;border-radius:10px;background:var(--accent-soft);margin-bottom:12px;">
